@@ -16,7 +16,8 @@ pub(crate) struct RequestLog {
     pub provider: String,
     /// Requested model identifier.
     pub model: String,
-    /// Request route.
+    /// Request route; indexed because AGY observations look up duplicates by path.
+    #[index]
     pub path: String,
     /// HTTP response status.
     pub status: i64,

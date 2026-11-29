@@ -44,3 +44,8 @@ snapshot_name = "0007_snapshot.toml"
 id = 2596252963682773460
 name = "0008_compress_request_log_bodies.sql"
 snapshot_name = "0008_snapshot.toml"
+
+[[migrations]]
+id = 358178185575857072
+name = "0009_request_log_path_index.sql"
+snapshot_name = "0009_snapshot.toml"
