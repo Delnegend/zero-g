@@ -672,7 +672,7 @@ mod tests {
             all["filter_options"]["providers"]
                 .as_array()
                 .unwrap()
-                .contains(&json!("outside"))
+                .contains(&json!({"id":"outside","name":"outside"}))
         );
         assert_eq!(
             all["filter_options"]["virtual_keys"],

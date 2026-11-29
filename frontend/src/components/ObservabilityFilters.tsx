@@ -18,7 +18,7 @@ import {
 import type { ObservabilityFilterValues } from "@/server/api/observability";
 
 type FilterOptions = {
-  providers?: string[];
+  providers?: { id: string; name: string }[];
   models?: string[];
   paths?: string[];
   virtual_keys?: { id: string; name: string }[];
@@ -83,6 +83,7 @@ export function FilterGroup({
   identities,
   defaultOpen = false,
   disabled = false,
+  namesOnly = false,
 }: {
   title: string;
   values: string[];
@@ -91,6 +92,8 @@ export function FilterGroup({
   identities?: { id: string; name: string }[];
   defaultOpen?: boolean;
   disabled?: boolean;
+  /** Show identity names without their IDs. */
+  namesOnly?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(defaultOpen || selected.length > 0);
@@ -155,7 +158,8 @@ export function FilterGroup({
                       ? "Successful"
                       : "Error"
                     : identities && names.has(value)
-                      ? title === "Virtual keys" ||
+                      ? namesOnly ||
+                        title === "Virtual keys" ||
                         title === "Provider credentials"
                         ? names.get(value) || value
                         : `${names.get(value)} (${value})`
@@ -250,7 +254,9 @@ function FilterContents({
         />
         <FilterGroup
           title="Providers"
-          values={options?.providers ?? []}
+          values={(options?.providers ?? []).map(({ id }) => id)}
+          identities={options?.providers ?? []}
+          namesOnly
           selected={filters.providers ?? []}
           onChange={(providers) => onChange({ ...filters, providers })}
         />

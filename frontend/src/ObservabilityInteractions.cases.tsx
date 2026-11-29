@@ -56,7 +56,7 @@ test("search and inspect a request in LLM logs", async () => {
           summary,
       ),
       filter_options: {
-        providers: ["alpha"],
+        providers: [{ id: "alpha", name: "alpha" }],
         models: ["model-a"],
         paths: ["/v1/chat/completions", "/v1/decisions"],
         virtual_keys: [{ id: "vk-1", name: "CI key" }],
@@ -159,7 +159,10 @@ test("LLM log filters load matching requests and reset pagination", async () => 
       total: visible.length,
       logs: visible.slice((page - 1) * limit, page * limit),
       filter_options: {
-        providers: ["alpha", "beta"],
+        providers: [
+          { id: "alpha", name: "Alpha Cloud" },
+          { id: "beta", name: "Beta Cloud" },
+        ],
         models: ["test-model"],
         paths: ["/v1/responses"],
         virtual_keys: [],
@@ -194,7 +197,9 @@ test("LLM log filters load matching requests and reset pagination", async () => 
   await user.click(
     within(filters).getByText("Providers", { selector: "summary" }),
   );
-  await user.click(within(filters).getByRole("checkbox", { name: "beta" }));
+  await user.click(
+    within(filters).getByRole("checkbox", { name: "Beta Cloud" }),
+  );
   assert.ok(
     (await screen.findAllByRole("button", { name: "View request 99" })).length,
   );
@@ -245,7 +250,10 @@ test("dashboard filters graphs and changes the time range without showing logs",
       buckets: [],
       logs: [],
       filter_options: {
-        providers: ["alpha", "beta"],
+        providers: [
+          { id: "alpha", name: "alpha" },
+          { id: "beta", name: "beta" },
+        ],
         models: ["model-a"],
         paths: ["/v1/some/very/long/path/for/request"],
         virtual_keys: [

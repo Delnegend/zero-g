@@ -3274,7 +3274,7 @@
           "providers": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/IdentityOption"
             },
             "description": "Available providers."
           },
@@ -3289,7 +3289,7 @@
       },
       "IdentityOption": {
         "type": "object",
-        "description": "A stable identity and its name snapshot.",
+        "description": "A stable identity and the name to show for it.",
         "required": ["id", "name"],
         "properties": {
           "id": {
@@ -3298,7 +3298,7 @@
           },
           "name": {
             "type": "string",
-            "description": "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name."
+            "description": "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID."
           }
         }
       },

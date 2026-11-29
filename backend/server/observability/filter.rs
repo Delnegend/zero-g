@@ -134,7 +134,7 @@ impl Filter {
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct FilterOptions {
     /// Available providers.
-    providers: Vec<String>,
+    providers: Vec<IdentityOption>,
     /// Available models.
     models: Vec<String>,
     /// Available paths, with known APIs and AGY observations grouped under one name each.
@@ -145,13 +145,14 @@ pub(super) struct FilterOptions {
     credentials: Vec<IdentityOption>,
 }
 
-/// A stable identity and its name snapshot.
+/// A stable identity and the name to show for it.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub(super) struct IdentityOption {
     /// Stable identifier.
     id: String,
     /// Current name, or the name its logs recorded once the identity is deleted.
-    /// A credential that still exists is followed by ` · ` and its provider's name.
+    /// A credential that still exists is followed by ` · ` and its provider's name;
+    /// a provider without a display name shows its ID.
     name: String,
 }
 
@@ -200,7 +201,14 @@ impl OptionSet {
                 .collect()
         };
         FilterOptions {
-            providers: self.providers.into_iter().collect(),
+            providers: self
+                .providers
+                .into_iter()
+                .map(|id| IdentityOption {
+                    name: id.clone(),
+                    id,
+                })
+                .collect(),
             models: self.models.into_iter().collect(),
             paths: self.paths.into_iter().collect(),
             virtual_keys: identities(self.virtual_keys),
@@ -236,10 +244,12 @@ pub(super) async fn options(
     Ok(options)
 }
 
-/// Replace logged name snapshots with the current names of keys and
-/// credentials that still exist, so a rename shows up in the filter at once.
-/// Credential names gain their provider's name. Deleted identities keep the
-/// name their logs recorded, without a provider.
+/// Replace logged name snapshots with current names, so a rename shows up in
+/// the filter at once, then order each list by name.
+///
+/// Providers show their display name. Credentials gain their provider's name,
+/// since credentials on different providers may share a name. Deleted keys and
+/// credentials keep the name their logs recorded, without a provider.
 async fn current_names(
     tx: &mut toasty::Transaction<'_>,
     options: &mut FilterOptions,
@@ -251,55 +261,63 @@ async fn current_names(
             .collect::<Vec<_>>()
     };
     let rename = |identities: &mut [IdentityOption], names: BTreeMap<String, String>| {
-        for identity in identities {
+        for identity in identities.iter_mut() {
             if let Some(name) = names.get(&identity.id) {
                 identity.name.clone_from(name);
             }
         }
+        identities
+            .sort_by_cached_key(|identity| (identity.name.to_lowercase(), identity.id.clone()));
     };
-    if !options.virtual_keys.is_empty() {
+    let names = if options.virtual_keys.is_empty() {
+        Vec::new()
+    } else {
         let fields = VirtualKey::fields();
-        let names = VirtualKey::filter(fields.id().in_list(ids(&options.virtual_keys)))
+        VirtualKey::filter(fields.id().in_list(ids(&options.virtual_keys)))
             .select((fields.id(), fields.name()))
             .exec(&mut *tx)
-            .await?;
-        rename(&mut options.virtual_keys, names.into_iter().collect());
-    }
-    if !options.credentials.is_empty() {
+            .await?
+    };
+    rename(&mut options.virtual_keys, names.into_iter().collect());
+    let credentials = if options.credentials.is_empty() {
+        Vec::new()
+    } else {
         let fields = ProviderCredential::fields();
-        let credentials =
-            ProviderCredential::filter(fields.id().in_list(ids(&options.credentials)))
-                .select((fields.id(), fields.name(), fields.provider_id()))
-                .exec(&mut *tx)
-                .await?;
-        let provider_ids: Vec<String> = credentials
-            .iter()
-            .map(|(_, _, provider)| provider.clone())
-            .collect();
-        let providers: BTreeMap<String, String> = if provider_ids.is_empty() {
-            BTreeMap::new()
-        } else {
-            let fields = ProviderRecord::fields();
-            ProviderRecord::filter(fields.id().in_list(provider_ids))
-                .select((fields.id(), fields.name()))
-                .exec(&mut *tx)
-                .await?
-                .into_iter()
-                .collect()
-        };
-        // Credentials on different providers may share a name, so say which provider.
-        let names = credentials
-            .into_iter()
-            .map(|(id, name, provider_id)| {
-                let provider = providers
-                    .get(&provider_id)
-                    .filter(|provider| !provider.is_empty())
-                    .unwrap_or(&provider_id);
-                (id, format!("{name} · {provider}"))
-            })
-            .collect();
-        rename(&mut options.credentials, names);
-    }
+        ProviderCredential::filter(fields.id().in_list(ids(&options.credentials)))
+            .select((fields.id(), fields.name(), fields.provider_id()))
+            .exec(&mut *tx)
+            .await?
+    };
+    let provider_ids: BTreeSet<String> = ids(&options.providers)
+        .into_iter()
+        .chain(credentials.iter().map(|(_, _, provider)| provider.clone()))
+        .collect();
+    // Providers are only soft-deleted, so their names outlive them; unnamed ones show their ID.
+    let providers: BTreeMap<String, String> = if provider_ids.is_empty() {
+        BTreeMap::new()
+    } else {
+        let fields = ProviderRecord::fields();
+        ProviderRecord::filter(
+            fields
+                .id()
+                .in_list(provider_ids.into_iter().collect::<Vec<_>>()),
+        )
+        .select((fields.id(), fields.name()))
+        .exec(&mut *tx)
+        .await?
+        .into_iter()
+        .filter(|(_, name)| !name.is_empty())
+        .collect()
+    };
+    let credentials = credentials
+        .into_iter()
+        .map(|(id, name, provider_id)| {
+            let provider = providers.get(&provider_id).unwrap_or(&provider_id);
+            (id, format!("{name} · {provider}"))
+        })
+        .collect();
+    rename(&mut options.credentials, credentials);
+    rename(&mut options.providers, providers);
     Ok(())
 }
 

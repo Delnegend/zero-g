@@ -240,7 +240,7 @@ async fn retained_filter_options_follow_renames_and_pruning() {
     assert_eq!(after["logs"].as_array().unwrap().len(), 1);
     assert_eq!(
         after["filter_options"]["providers"],
-        serde_json::json!(["active"])
+        serde_json::json!([{"id":"active","name":"active"}])
     );
     assert_eq!(
         after["filter_options"]["virtual_keys"],
@@ -254,8 +254,9 @@ async fn retained_filter_options_follow_renames_and_pruning() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// Filter choices show the current name of a renamed key or credential, with
-/// the credential's provider, and keep the logged name once the credential is gone.
+/// Filter choices show current names, sorted by name: a renamed key or
+/// credential, the credential's provider, and the provider's display name. A
+/// deleted credential keeps the name its logs recorded.
 #[tokio::test]
 async fn filter_options_use_current_identity_names() {
     let path = std::env::temp_dir().join(format!("zero-g-names-test-{}.db", uuid::Uuid::new_v4()));
@@ -321,9 +322,10 @@ async fn filter_options_use_current_identity_names() {
     let expected = serde_json::json!({
         "virtual_keys": [{"id":"key","name":"Z renamed key"}],
         "credentials": [
-            {"id":"cred","name":"Z renamed credential · Alpha Cloud"},
-            {"id":"gone","name":"A old credential"}
-        ]
+            {"id":"gone","name":"A old credential"},
+            {"id":"cred","name":"Z renamed credential · Alpha Cloud"}
+        ],
+        "providers": [{"id":"alpha","name":"Alpha Cloud"}]
     });
     let snapshot = logs_json(&database).await["filter_options"].clone();
     let bounded = Filter {
@@ -336,10 +338,9 @@ async fn filter_options_use_current_identity_names() {
     for options in [snapshot, scanned] {
         assert_eq!(options["virtual_keys"], expected["virtual_keys"]);
     }
-    assert_eq!(
-        logs_json(&database).await["filter_options"]["credentials"],
-        expected["credentials"]
-    );
+    let options = logs_json(&database).await["filter_options"].clone();
+    assert_eq!(options["credentials"], expected["credentials"]);
+    assert_eq!(options["providers"], expected["providers"]);
     drop(database);
     std::fs::remove_file(path).unwrap();
 }

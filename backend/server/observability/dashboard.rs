@@ -686,7 +686,7 @@ mod tests {
 
         assert_eq!(
             value["filter_options"],
-            json!({"providers":["alpha","beta"],"models":["m1","m2"],"paths":["/a","/b"],"virtual_keys":[],"credentials":[]})
+            json!({"providers":[{"id":"alpha","name":"alpha"},{"id":"beta","name":"beta"}],"models":["m1","m2"],"paths":["/a","/b"],"virtual_keys":[],"credentials":[]})
         );
         assert_eq!(
             value["breakdown"],
@@ -761,7 +761,7 @@ mod tests {
 
         assert_eq!(
             value["filter_options"],
-            json!({"providers":["alpha","beta"],"models":["m1","m2"],"paths":["/a","/b"],"virtual_keys":[],"credentials":[]})
+            json!({"providers":[{"id":"alpha","name":"alpha"},{"id":"beta","name":"beta"}],"models":["m1","m2"],"paths":["/a","/b"],"virtual_keys":[],"credentials":[]})
         );
 
         let response = app.clone().oneshot(request(
@@ -808,7 +808,7 @@ mod tests {
         assert!(value.get("logs").is_none());
         assert_eq!(
             value["filter_options"]["providers"],
-            json!(["alpha", "beta"])
+            json!([{"id":"alpha","name":"alpha"},{"id":"beta","name":"beta"}])
         );
         drop(app);
         drop(store);
