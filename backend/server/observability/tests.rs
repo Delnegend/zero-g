@@ -4,6 +4,7 @@ use super::filter::Filter;
 use super::logs::{LogEntry, Page, detail};
 use super::{dashboard, logs, now, prune_expired};
 use crate::database::{Database, transaction_with_retry};
+use crate::storage::{ProviderCredential, ProviderRecord, VirtualKey};
 
 /// Dashboard response for a filter, as JSON.
 async fn dashboard_json(database: &Database, filter: &Filter) -> Value {
@@ -248,6 +249,189 @@ async fn retained_filter_options_follow_renames_and_pruning() {
     assert_eq!(
         after["filter_options"],
         scanned_json(&database, None, None).await
+    );
+    drop(database);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Filter choices show the current name of a renamed key or credential, with
+/// the credential's provider, and keep the logged name once the credential is gone.
+#[tokio::test]
+async fn filter_options_use_current_identity_names() {
+    let path = std::env::temp_dir().join(format!("zero-g-names-test-{}.db", uuid::Uuid::new_v4()));
+    let database = Database::open(path.to_str().unwrap()).await.unwrap();
+    let entry = |created_at, credential_id: &str| LogEntry {
+        id: 0,
+        created_at,
+        provider: "alpha".into(),
+        model: "model".into(),
+        path: "/v1".into(),
+        status: 200,
+        latency_ms: 1,
+        input_tokens: None,
+        output_tokens: None,
+        request_body: Some(String::new()),
+        response_body: Some(String::new()),
+        virtual_key_id: Some("key".into()),
+        virtual_key_name: Some("A old key".into()),
+        credential_id: Some(credential_id.into()),
+        credential_name: Some("A old credential".into()),
+    };
+    let start = now().saturating_sub(100);
+    fixture(&database, entry(start, "cred")).await.unwrap();
+    fixture(&database, entry(start.saturating_add(10), "gone"))
+        .await
+        .unwrap();
+    transaction_with_retry!(database, |mut tx| {
+        toasty::create!(VirtualKey {
+            id: "key".to_string(),
+            name: "Z renamed key".to_string(),
+            key_hash: vec![1],
+            providers: "[]".to_string(),
+            models: "[]".to_string(),
+            created_at: 0,
+            expires_at: None,
+            revoked_at: None
+        })
+        .exec(&mut tx)
+        .await?;
+        toasty::create!(ProviderRecord {
+            id: "alpha".to_string(),
+            name: "Alpha Cloud".to_string(),
+            kind: "openai".to_string(),
+            base_url: String::new(),
+            keyless: false,
+            deleted: false
+        })
+        .exec(&mut tx)
+        .await?;
+        toasty::create!(ProviderCredential {
+            id: "cred".to_string(),
+            provider_id: "alpha".to_string(),
+            name: "Z renamed credential".to_string(),
+            weight: 1,
+            enabled: true
+        })
+        .exec(&mut tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    })
+    .unwrap();
+    let expected = serde_json::json!({
+        "virtual_keys": [{"id":"key","name":"Z renamed key"}],
+        "credentials": [
+            {"id":"cred","name":"Z renamed credential · Alpha Cloud"},
+            {"id":"gone","name":"A old credential"}
+        ]
+    });
+    let snapshot = logs_json(&database).await["filter_options"].clone();
+    let bounded = Filter {
+        since: Some(start),
+        until: Some(start.saturating_add(5)),
+        include_options: Some(true),
+        ..Filter::default()
+    };
+    let scanned = dashboard_json(&database, &bounded).await["filter_options"].clone();
+    for options in [snapshot, scanned] {
+        assert_eq!(options["virtual_keys"], expected["virtual_keys"]);
+    }
+    assert_eq!(
+        logs_json(&database).await["filter_options"]["credentials"],
+        expected["credentials"]
+    );
+    drop(database);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Known APIs and AGY observations are listed and filtered under one name each,
+/// while other paths stay exact.
+#[tokio::test]
+async fn path_filter_groups_known_endpoints() {
+    let path = std::env::temp_dir().join(format!("zero-g-paths-test-{}.db", uuid::Uuid::new_v4()));
+    let database = Database::open(path.to_str().unwrap()).await.unwrap();
+    let start = now().saturating_sub(100);
+    let paths = [
+        "/v1/responses",
+        "/codex/abc/v1/responses/",
+        "/v1/chat/completions",
+        "/v1/messages",
+        "/v1/messages/count_tokens",
+        "/v1/agy/observations/00aa",
+        "/v1/agy/observations/11bb",
+        "/v1/xmessages",
+        "/auth/logout",
+    ];
+    for (offset, request_path) in (0_i64..).zip(paths) {
+        let log = LogEntry {
+            id: 0,
+            created_at: start.saturating_add(offset),
+            provider: "alpha".into(),
+            model: "model".into(),
+            path: request_path.into(),
+            status: 200,
+            latency_ms: 1,
+            input_tokens: None,
+            output_tokens: None,
+            request_body: Some(String::new()),
+            response_body: Some(String::new()),
+            virtual_key_id: None,
+            virtual_key_name: None,
+            credential_id: None,
+            credential_name: None,
+        };
+        fixture(&database, log).await.unwrap();
+    }
+    let expected = serde_json::json!([
+        "/auth/logout",
+        "/v1/xmessages",
+        "AGY Observations",
+        "Chat Completions API",
+        "Count Tokens API",
+        "Messages API",
+        "Responses API"
+    ]);
+    assert_eq!(
+        logs_json(&database).await["filter_options"]["paths"],
+        expected
+    );
+    assert_eq!(scanned_json(&database, None, None).await["paths"], expected);
+    let matching = |selected: &[&str]| {
+        let filter = Filter {
+            paths: selected.iter().map(|value| (*value).to_owned()).collect(),
+            ..Filter::default()
+        };
+        let database = database.clone();
+        async move {
+            let page = logs::query(&database, &filter, &Page::default())
+                .await
+                .unwrap();
+            let mut found: Vec<String> = serde_json::to_value(page).unwrap()["logs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|log| log["path"].as_str().unwrap().to_owned())
+                .collect();
+            found.sort();
+            found
+        }
+    };
+    assert_eq!(
+        matching(&["Responses API"]).await,
+        ["/codex/abc/v1/responses/", "/v1/responses"]
+    );
+    assert_eq!(matching(&["Messages API"]).await, ["/v1/messages"]);
+    assert_eq!(
+        matching(&["Count Tokens API"]).await,
+        ["/v1/messages/count_tokens"]
+    );
+    assert_eq!(
+        matching(&["AGY Observations", "/auth/logout"]).await,
+        [
+            "/auth/logout",
+            "/v1/agy/observations/00aa",
+            "/v1/agy/observations/11bb"
+        ]
     );
     drop(database);
     std::fs::remove_file(path).unwrap();

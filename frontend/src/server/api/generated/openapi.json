@@ -108,7 +108,7 @@
           {
             "name": "paths",
             "in": "query",
-            "description": "JSON array of exact request paths; empty means all",
+            "description": "JSON array of request paths or path group names such as `Responses API`; empty means all",
             "required": false,
             "schema": {
               "type": "string"
@@ -383,7 +383,7 @@
           {
             "name": "paths",
             "in": "query",
-            "description": "JSON array of exact request paths",
+            "description": "JSON array of request paths or path group names such as `Responses API`",
             "required": false,
             "schema": {
               "type": "string"
@@ -3269,7 +3269,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Available paths."
+            "description": "Available paths, with known APIs and AGY observations grouped under one name each."
           },
           "providers": {
             "type": "array",
@@ -3298,7 +3298,7 @@
           },
           "name": {
             "type": "string",
-            "description": "Name observed in a request."
+            "description": "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name."
           }
         }
       },

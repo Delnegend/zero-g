@@ -4,6 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod capture;
 /// Observability dashboard endpoint.
 mod dashboard;
+/// Friendly names that group request paths in the path filter.
+mod endpoint;
 /// Filters and filter choices shared by the dashboard and log list.
 mod filter;
 /// Request log endpoints.

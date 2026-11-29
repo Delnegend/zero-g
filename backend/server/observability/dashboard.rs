@@ -20,7 +20,7 @@ use crate::storage::RequestLog;
         ("until" = Option<i64>, Query, description = "Inclusive upper Unix timestamp"),
         ("providers" = Option<String>, Query, description = "JSON array of exact providers; empty means all"),
         ("models" = Option<String>, Query, description = "JSON array of exact models; empty means all"),
-        ("paths" = Option<String>, Query, description = "JSON array of exact request paths; empty means all"),
+        ("paths" = Option<String>, Query, description = "JSON array of request paths or path group names such as `Responses API`; empty means all"),
         ("statuses" = Option<String>, Query, description = "JSON array of success (200–399) and/or error (400 and above); empty means all"),
         ("virtual_key_ids" = Option<String>, Query, description = "JSON array of exact virtual key IDs; empty means all"),
         ("credential_ids" = Option<String>, Query, description = "JSON array of exact provider credential IDs; empty means all"),

@@ -5,8 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, de::DeserializeOwned};
 use toasty::stmt::Expr;
 
-use super::now;
-use crate::storage::{FilterKind, LogFilterOption, RequestLog};
+use super::{endpoint, now};
+use crate::storage::{
+    FilterKind, LogFilterOption, ProviderCredential, ProviderRecord, RequestLog, VirtualKey,
+};
 
 /// Response class selected by the `statuses` filter.
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -32,7 +34,7 @@ pub(in crate::server) struct Filter {
     /// Exact models encoded as a JSON array.
     #[serde(default, deserialize_with = "json_array")]
     pub(super) models: Vec<String>,
-    /// Exact request paths encoded as a JSON array.
+    /// Request paths or path group names, encoded as a JSON array.
     #[serde(default, deserialize_with = "json_array")]
     pub(super) paths: Vec<String>,
     /// Response classes encoded as a JSON array.
@@ -109,7 +111,7 @@ impl Filter {
                 (!self.providers.is_empty())
                     .then(|| fields.provider().in_list(self.providers.clone())),
                 (!self.models.is_empty()).then(|| fields.model().in_list(self.models.clone())),
-                (!self.paths.is_empty()).then(|| fields.path().in_list(self.paths.clone())),
+                endpoint::condition(&self.paths),
                 (!self.virtual_key_ids.is_empty()).then(|| {
                     fields
                         .virtual_key_id()
@@ -135,7 +137,7 @@ pub(super) struct FilterOptions {
     providers: Vec<String>,
     /// Available models.
     models: Vec<String>,
-    /// Available paths.
+    /// Available paths, with known APIs and AGY observations grouped under one name each.
     paths: Vec<String>,
     /// Virtual keys observed within the time range.
     virtual_keys: Vec<IdentityOption>,
@@ -148,7 +150,8 @@ pub(super) struct FilterOptions {
 pub(super) struct IdentityOption {
     /// Stable identifier.
     id: String,
-    /// Name observed in a request.
+    /// Current name, or the name its logs recorded once the identity is deleted.
+    /// A credential that still exists is followed by ` · ` and its provider's name.
     name: String,
 }
 
@@ -224,11 +227,80 @@ pub(super) async fn options(
             .is_none(),
         None => true,
     };
-    if exact {
-        snapshot_options(tx, range.since).await
+    let mut options = if exact {
+        snapshot_options(tx, range.since).await?
     } else {
-        scanned_options(tx, range).await
+        scanned_options(tx, range).await?
+    };
+    current_names(tx, &mut options).await?;
+    Ok(options)
+}
+
+/// Replace logged name snapshots with the current names of keys and
+/// credentials that still exist, so a rename shows up in the filter at once.
+/// Credential names gain their provider's name. Deleted identities keep the
+/// name their logs recorded, without a provider.
+async fn current_names(
+    tx: &mut toasty::Transaction<'_>,
+    options: &mut FilterOptions,
+) -> toasty::Result<()> {
+    let ids = |identities: &[IdentityOption]| {
+        identities
+            .iter()
+            .map(|identity| identity.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let rename = |identities: &mut [IdentityOption], names: BTreeMap<String, String>| {
+        for identity in identities {
+            if let Some(name) = names.get(&identity.id) {
+                identity.name.clone_from(name);
+            }
+        }
+    };
+    if !options.virtual_keys.is_empty() {
+        let fields = VirtualKey::fields();
+        let names = VirtualKey::filter(fields.id().in_list(ids(&options.virtual_keys)))
+            .select((fields.id(), fields.name()))
+            .exec(&mut *tx)
+            .await?;
+        rename(&mut options.virtual_keys, names.into_iter().collect());
     }
+    if !options.credentials.is_empty() {
+        let fields = ProviderCredential::fields();
+        let credentials =
+            ProviderCredential::filter(fields.id().in_list(ids(&options.credentials)))
+                .select((fields.id(), fields.name(), fields.provider_id()))
+                .exec(&mut *tx)
+                .await?;
+        let provider_ids: Vec<String> = credentials
+            .iter()
+            .map(|(_, _, provider)| provider.clone())
+            .collect();
+        let providers: BTreeMap<String, String> = if provider_ids.is_empty() {
+            BTreeMap::new()
+        } else {
+            let fields = ProviderRecord::fields();
+            ProviderRecord::filter(fields.id().in_list(provider_ids))
+                .select((fields.id(), fields.name()))
+                .exec(&mut *tx)
+                .await?
+                .into_iter()
+                .collect()
+        };
+        // Credentials on different providers may share a name, so say which provider.
+        let names = credentials
+            .into_iter()
+            .map(|(id, name, provider_id)| {
+                let provider = providers
+                    .get(&provider_id)
+                    .filter(|provider| !provider.is_empty())
+                    .unwrap_or(&provider_id);
+                (id, format!("{name} · {provider}"))
+            })
+            .collect();
+        rename(&mut options.credentials, names);
+    }
+    Ok(())
 }
 
 /// Options whose newest retained log is at or after `since`.
@@ -249,7 +321,9 @@ pub(super) async fn snapshot_options(
         match kind {
             FilterKind::Provider => OptionSet::value(&mut set.providers, value),
             FilterKind::Model => OptionSet::value(&mut set.models, value),
-            FilterKind::RequestPath => OptionSet::value(&mut set.paths, value),
+            FilterKind::RequestPath => {
+                OptionSet::value(&mut set.paths, endpoint::filter_value(&value).to_owned());
+            }
             FilterKind::VirtualKey => {
                 OptionSet::identity(&mut set.virtual_keys, Some(value), Some(name));
             }
@@ -283,7 +357,7 @@ pub(super) async fn scanned_options(
     for (provider, model, path, key_id, key_name, credential_id, credential_name) in rows {
         OptionSet::value(&mut set.providers, provider);
         OptionSet::value(&mut set.models, model);
-        OptionSet::value(&mut set.paths, path);
+        OptionSet::value(&mut set.paths, endpoint::filter_value(&path).to_owned());
         OptionSet::identity(&mut set.virtual_keys, key_id, key_name);
         OptionSet::identity(&mut set.credentials, credential_id, credential_name);
     }

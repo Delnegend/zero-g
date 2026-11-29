@@ -827,7 +827,11 @@ export type ObservabilityBucketOutput = zod.output<typeof ObservabilityBucket>;
 export const IdentityOption = zod
   .object({
     id: zod.string().describe("Stable identifier."),
-    name: zod.string().describe("Name observed in a request."),
+    name: zod
+      .string()
+      .describe(
+        "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name.",
+      ),
   })
   .describe("A stable identity and its name snapshot.");
 
@@ -841,20 +845,32 @@ export const FilterOptions = zod
         zod
           .object({
             id: zod.string().describe("Stable identifier."),
-            name: zod.string().describe("Name observed in a request."),
+            name: zod
+              .string()
+              .describe(
+                "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name.",
+              ),
           })
           .describe("A stable identity and its name snapshot."),
       )
       .describe("Provider credentials observed within the time range."),
     models: zod.array(zod.string()).describe("Available models."),
-    paths: zod.array(zod.string()).describe("Available paths."),
+    paths: zod
+      .array(zod.string())
+      .describe(
+        "Available paths, with known APIs and AGY observations grouped under one name each.",
+      ),
     providers: zod.array(zod.string()).describe("Available providers."),
     virtual_keys: zod
       .array(
         zod
           .object({
             id: zod.string().describe("Stable identifier."),
-            name: zod.string().describe("Name observed in a request."),
+            name: zod
+              .string()
+              .describe(
+                "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name.",
+              ),
           })
           .describe("A stable identity and its name snapshot."),
       )
@@ -1035,20 +1051,32 @@ export const DashboardResponse = zod
               zod
                 .object({
                   id: zod.string().describe("Stable identifier."),
-                  name: zod.string().describe("Name observed in a request."),
+                  name: zod
+                    .string()
+                    .describe(
+                      "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name.",
+                    ),
                 })
                 .describe("A stable identity and its name snapshot."),
             )
             .describe("Provider credentials observed within the time range."),
           models: zod.array(zod.string()).describe("Available models."),
-          paths: zod.array(zod.string()).describe("Available paths."),
+          paths: zod
+            .array(zod.string())
+            .describe(
+              "Available paths, with known APIs and AGY observations grouped under one name each.",
+            ),
           providers: zod.array(zod.string()).describe("Available providers."),
           virtual_keys: zod
             .array(
               zod
                 .object({
                   id: zod.string().describe("Stable identifier."),
-                  name: zod.string().describe("Name observed in a request."),
+                  name: zod
+                    .string()
+                    .describe(
+                      "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name.",
+                    ),
                 })
                 .describe("A stable identity and its name snapshot."),
             )
@@ -1403,20 +1431,32 @@ export const LogsResponse = zod
             zod
               .object({
                 id: zod.string().describe("Stable identifier."),
-                name: zod.string().describe("Name observed in a request."),
+                name: zod
+                  .string()
+                  .describe(
+                    "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name.",
+                  ),
               })
               .describe("A stable identity and its name snapshot."),
           )
           .describe("Provider credentials observed within the time range."),
         models: zod.array(zod.string()).describe("Available models."),
-        paths: zod.array(zod.string()).describe("Available paths."),
+        paths: zod
+          .array(zod.string())
+          .describe(
+            "Available paths, with known APIs and AGY observations grouped under one name each.",
+          ),
         providers: zod.array(zod.string()).describe("Available providers."),
         virtual_keys: zod
           .array(
             zod
               .object({
                 id: zod.string().describe("Stable identifier."),
-                name: zod.string().describe("Name observed in a request."),
+                name: zod
+                  .string()
+                  .describe(
+                    "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name.",
+                  ),
               })
               .describe("A stable identity and its name snapshot."),
           )

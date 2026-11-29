@@ -4,7 +4,7 @@ use crate::database::{Database, transaction_with_retry};
 use crate::server::settings::keys::{BODY_RETENTION_DAYS, LOG_RETENTION_DAYS};
 use crate::storage::{FilterKind, LogFilterOption, RequestLog, RequestLogBody};
 
-use super::{logs::LogEntry, now};
+use super::{endpoint, logs::LogEntry, now};
 
 /// Read the log metadata retention policy in days.
 pub(super) async fn read_retention(exec: &mut dyn toasty::Executor) -> toasty::Result<i64> {
@@ -60,7 +60,13 @@ pub(super) async fn update_filter_options(
     let options: Vec<_> = [
         (!log.provider.is_empty()).then_some((0, FilterKind::Provider, log.provider.as_str(), "")),
         (!log.model.is_empty()).then_some((1, FilterKind::Model, log.model.as_str(), "")),
-        (!log.path.is_empty()).then_some((2, FilterKind::RequestPath, log.path.as_str(), "")),
+        // Grouped paths share one snapshot, so unique AGY observation paths add no rows.
+        (!log.path.is_empty()).then_some((
+            2,
+            FilterKind::RequestPath,
+            endpoint::filter_value(&log.path),
+            "",
+        )),
         log.virtual_key_id
             .as_deref()
             .zip(log.virtual_key_name.as_deref())

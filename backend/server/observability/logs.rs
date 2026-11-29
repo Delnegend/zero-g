@@ -123,7 +123,7 @@ pub(in crate::server) struct LogsQuery {
     /// Exact models encoded as a JSON array.
     #[serde(default, deserialize_with = "json_array")]
     models: Vec<String>,
-    /// Exact request paths encoded as a JSON array.
+    /// Request paths or path group names, encoded as a JSON array.
     #[serde(default, deserialize_with = "json_array")]
     paths: Vec<String>,
     /// Response classes encoded as a JSON array.
@@ -345,7 +345,7 @@ pub(in crate::server) async fn insert(
         ("until" = Option<i64>, Query, description = "Inclusive upper Unix timestamp"),
         ("providers" = Option<String>, Query, description = "JSON array of exact providers"),
         ("models" = Option<String>, Query, description = "JSON array of exact models"),
-        ("paths" = Option<String>, Query, description = "JSON array of exact request paths"),
+        ("paths" = Option<String>, Query, description = "JSON array of request paths or path group names such as `Responses API`"),
         ("statuses" = Option<String>, Query, description = "JSON array of success and/or error"),
         ("virtual_key_ids" = Option<String>, Query, description = "JSON array of exact virtual key IDs"),
         ("credential_ids" = Option<String>, Query, description = "JSON array of exact provider credential IDs"),
