@@ -3298,7 +3298,7 @@
           },
           "name": {
             "type": "string",
-            "description": "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID."
+            "description": "Current name, or the newest name its logs recorded followed by ` (deleted)`.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID."
           }
         }
       },

@@ -21,19 +21,24 @@ async fn logs_json(database: &Database) -> Value {
     .unwrap()
 }
 
-/// Filter options read by scanning the logs in a range, as JSON.
+/// Filter options read by scanning the logs in a range, named as responses name them, as JSON.
 async fn scanned_json(database: &Database, since: Option<i64>, upper: Option<i64>) -> Value {
     let options = transaction_with_retry!(database, |mut tx| {
-        super::filter::scanned_options(&mut tx, super::filter::Range { since, upper }).await
+        let mut options =
+            super::filter::scanned_options(&mut tx, super::filter::Range { since, upper }).await?;
+        super::filter::current_names(&mut tx, &mut options).await?;
+        Ok(options)
     })
     .unwrap();
     serde_json::to_value(options).unwrap()
 }
 
-/// Filter options read from the retained snapshots, as JSON.
+/// Filter options read from the retained snapshots, named as responses name them, as JSON.
 async fn snapshot_json(database: &Database, since: Option<i64>) -> Value {
     let options = transaction_with_retry!(database, |mut tx| {
-        super::filter::snapshot_options(&mut tx, since).await
+        let mut options = super::filter::snapshot_options(&mut tx, since).await?;
+        super::filter::current_names(&mut tx, &mut options).await?;
+        Ok(options)
     })
     .unwrap();
     serde_json::to_value(options).unwrap()
@@ -186,7 +191,8 @@ async fn dashboard_retention_uses_persisted_policy() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// Expiration removes only snapshots whose last matching request was pruned.
+/// Expiration removes only snapshots whose last matching request was pruned, and a
+/// deleted key shows the newest name its logs recorded.
 #[tokio::test]
 async fn retained_filter_options_follow_renames_and_pruning() {
     let path =
@@ -221,7 +227,7 @@ async fn retained_filter_options_follow_renames_and_pruning() {
     let before = logs_json(&database).await;
     assert_eq!(
         before["filter_options"]["virtual_keys"],
-        serde_json::json!([{"id":"key","name":"A name"}])
+        serde_json::json!([{"id":"key","name":"Z name (deleted)"}])
     );
     transaction_with_retry!(database, |mut tx| {
         crate::storage::Setting::upsert_by_name("log_retention_days")
@@ -244,7 +250,7 @@ async fn retained_filter_options_follow_renames_and_pruning() {
     );
     assert_eq!(
         after["filter_options"]["virtual_keys"],
-        serde_json::json!([{"id":"key","name":"Z name"}])
+        serde_json::json!([{"id":"key","name":"Z name (deleted)"}])
     );
     assert_eq!(
         after["filter_options"],
@@ -256,7 +262,7 @@ async fn retained_filter_options_follow_renames_and_pruning() {
 
 /// Filter choices show current names, sorted by name: a renamed key or
 /// credential, the credential's provider, and the provider's display name. A
-/// deleted credential keeps the name its logs recorded.
+/// deleted credential keeps the name its logs recorded, marked as deleted.
 #[tokio::test]
 async fn filter_options_use_current_identity_names() {
     let path = std::env::temp_dir().join(format!("zero-g-names-test-{}.db", uuid::Uuid::new_v4()));
@@ -322,7 +328,7 @@ async fn filter_options_use_current_identity_names() {
     let expected = serde_json::json!({
         "virtual_keys": [{"id":"key","name":"Z renamed key"}],
         "credentials": [
-            {"id":"gone","name":"A old credential"},
+            {"id":"gone","name":"A old credential (deleted)"},
             {"id":"cred","name":"Z renamed credential · Alpha Cloud"}
         ],
         "providers": [{"id":"alpha","name":"Alpha Cloud"}]

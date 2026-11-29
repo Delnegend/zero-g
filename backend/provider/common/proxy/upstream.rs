@@ -29,7 +29,10 @@ where
         if response.status().is_success()
             && let Some(identity) = identity
         {
-            identity.set_credential("keyless", "Keyless");
+            identity.set_credential(
+                crate::provider::credentials::KEYLESS_CREDENTIAL_ID,
+                "Keyless",
+            );
         }
         return Ok(response);
     }

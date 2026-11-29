@@ -555,13 +555,13 @@ mod tests {
         assert_eq!(
             value["filter_options"]["virtual_keys"],
             json!([
-                {"id":"key-a","name":"Old name"}, {"id":"key-b","name":"Other"}
+                {"id":"key-a","name":"Old name (deleted)"}, {"id":"key-b","name":"Other (deleted)"}
             ])
         );
         assert_eq!(
             value["filter_options"]["credentials"],
             json!([
-                {"id":"cred-a","name":"Deleted credential"}, {"id":"cred-b","name":"Other credential"}
+                {"id":"cred-a","name":"Deleted credential (deleted)"}, {"id":"cred-b","name":"Other credential (deleted)"}
             ])
         );
         let response = app.clone().oneshot(Request::builder()

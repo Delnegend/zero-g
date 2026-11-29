@@ -15,6 +15,9 @@ use crate::{
     storage::{ProviderCredential, ProviderRecord, Secret},
 };
 
+/// Credential ID recorded for requests to keyless providers; it has no stored credential.
+pub(crate) const KEYLESS_CREDENTIAL_ID: &str = "keyless";
+
 /// Credential metadata exposed without the underlying secret.
 #[derive(Clone, Debug, Serialize, utoipa::ToSchema)]
 pub(crate) struct Credential {

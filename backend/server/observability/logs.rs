@@ -681,7 +681,7 @@ mod tests {
         );
         assert_eq!(
             all["filter_options"]["virtual_keys"],
-            json!([{"id":"key-a","name":"Historical key"}])
+            json!([{"id":"key-a","name":"Historical key (deleted)"}])
         );
         let identity = fetch("/api/logs?providers=%5B%22alpha%22%5D&models=%5B%22m1%22%5D&paths=%5B%22%2Fa%22%5D&statuses=%5B%22error%22%5D&virtual_key_ids=%5B%22key-a%22%5D&credential_ids=%5B%22cred-a%22%5D".into()).await;
         assert_eq!(identity["logs"].as_array().unwrap().len(), 1);

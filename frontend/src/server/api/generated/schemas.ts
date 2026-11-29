@@ -830,7 +830,7 @@ export const IdentityOption = zod
     name: zod
       .string()
       .describe(
-        "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
+        "Current name, or the newest name its logs recorded followed by ` (deleted)`.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
       ),
   })
   .describe("A stable identity and the name to show for it.");
@@ -848,7 +848,7 @@ export const FilterOptions = zod
             name: zod
               .string()
               .describe(
-                "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
+                "Current name, or the newest name its logs recorded followed by ` (deleted)`.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
               ),
           })
           .describe("A stable identity and the name to show for it."),
@@ -868,7 +868,7 @@ export const FilterOptions = zod
             name: zod
               .string()
               .describe(
-                "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
+                "Current name, or the newest name its logs recorded followed by ` (deleted)`.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
               ),
           })
           .describe("A stable identity and the name to show for it."),
@@ -882,7 +882,7 @@ export const FilterOptions = zod
             name: zod
               .string()
               .describe(
-                "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
+                "Current name, or the newest name its logs recorded followed by ` (deleted)`.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
               ),
           })
           .describe("A stable identity and the name to show for it."),
@@ -1067,7 +1067,7 @@ export const DashboardResponse = zod
                   name: zod
                     .string()
                     .describe(
-                      "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
+                      "Current name, or the newest name its logs recorded followed by ` (deleted)`.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
                     ),
                 })
                 .describe("A stable identity and the name to show for it."),
@@ -1087,7 +1087,7 @@ export const DashboardResponse = zod
                   name: zod
                     .string()
                     .describe(
-                      "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
+                      "Current name, or the newest name its logs recorded followed by ` (deleted)`.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
                     ),
                 })
                 .describe("A stable identity and the name to show for it."),
@@ -1101,7 +1101,7 @@ export const DashboardResponse = zod
                   name: zod
                     .string()
                     .describe(
-                      "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
+                      "Current name, or the newest name its logs recorded followed by ` (deleted)`.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
                     ),
                 })
                 .describe("A stable identity and the name to show for it."),
@@ -1466,7 +1466,7 @@ export const LogsResponse = zod
                 name: zod
                   .string()
                   .describe(
-                    "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
+                    "Current name, or the newest name its logs recorded followed by ` (deleted)`.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
                   ),
               })
               .describe("A stable identity and the name to show for it."),
@@ -1486,7 +1486,7 @@ export const LogsResponse = zod
                 name: zod
                   .string()
                   .describe(
-                    "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
+                    "Current name, or the newest name its logs recorded followed by ` (deleted)`.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
                   ),
               })
               .describe("A stable identity and the name to show for it."),
@@ -1500,7 +1500,7 @@ export const LogsResponse = zod
                 name: zod
                   .string()
                   .describe(
-                    "Current name, or the name its logs recorded once the identity is deleted.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
+                    "Current name, or the newest name its logs recorded followed by ` (deleted)`.\nA credential that still exists is followed by ` · ` and its provider's name;\na provider without a display name shows its ID.",
                   ),
               })
               .describe("A stable identity and the name to show for it."),

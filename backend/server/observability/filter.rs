@@ -6,6 +6,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use toasty::stmt::Expr;
 
 use super::{endpoint, now};
+use crate::provider::credentials::KEYLESS_CREDENTIAL_ID;
 use crate::storage::{
     FilterKind, LogFilterOption, ProviderCredential, ProviderRecord, RequestLog, VirtualKey,
 };
@@ -150,13 +151,16 @@ pub(super) struct FilterOptions {
 pub(super) struct IdentityOption {
     /// Stable identifier.
     id: String,
-    /// Current name, or the name its logs recorded once the identity is deleted.
+    /// Current name, or the newest name its logs recorded followed by ` (deleted)`.
     /// A credential that still exists is followed by ` · ` and its provider's name;
     /// a provider without a display name shows its ID.
     name: String,
 }
 
-/// Collects options, keeping the lexically first name per identity so renames stay stable.
+/// Collects options, keeping each identity's most recently seen name.
+///
+/// The snapshot and scan paths agree: a snapshot's `last_seen` is the newest
+/// log with that name, which is the newest in range whenever snapshots are used.
 #[derive(Default)]
 struct OptionSet {
     /// Providers seen.
@@ -165,10 +169,10 @@ struct OptionSet {
     models: BTreeSet<String>,
     /// Paths seen.
     paths: BTreeSet<String>,
-    /// Virtual key names by ID.
-    virtual_keys: BTreeMap<String, String>,
-    /// Credential names by ID.
-    credentials: BTreeMap<String, String>,
+    /// Virtual key names by ID, with when each was last seen.
+    virtual_keys: BTreeMap<String, (i64, String)>,
+    /// Credential names by ID, with when each was last seen.
+    credentials: BTreeMap<String, (i64, String)>,
 }
 
 impl OptionSet {
@@ -179,25 +183,31 @@ impl OptionSet {
         }
     }
 
-    /// Record an identity, keeping the lexically first name.
-    fn identity(map: &mut BTreeMap<String, String>, id: Option<String>, name: Option<String>) {
+    /// Record an identity, keeping its newest name; ties keep the lexically first.
+    fn identity(
+        map: &mut BTreeMap<String, (i64, String)>,
+        id: Option<String>,
+        name: Option<String>,
+        seen: i64,
+    ) {
         let (Some(id), Some(name)) = (id, name) else {
             return;
         };
         map.entry(id)
-            .and_modify(|old| {
-                if name < *old {
+            .and_modify(|(old_seen, old)| {
+                if seen > *old_seen || (seen == *old_seen && name < *old) {
+                    *old_seen = seen;
                     old.clone_from(&name);
                 }
             })
-            .or_insert(name);
+            .or_insert((seen, name));
     }
 
     /// Produce sorted options.
     fn finish(self) -> FilterOptions {
-        let identities = |map: BTreeMap<String, String>| {
+        let identities = |map: BTreeMap<String, (i64, String)>| {
             map.into_iter()
-                .map(|(id, name)| IdentityOption { id, name })
+                .map(|(id, (_, name))| IdentityOption { id, name })
                 .collect()
         };
         FilterOptions {
@@ -249,8 +259,8 @@ pub(super) async fn options(
 ///
 /// Providers show their display name. Credentials gain their provider's name,
 /// since credentials on different providers may share a name. Deleted keys and
-/// credentials keep the name their logs recorded, without a provider.
-async fn current_names(
+/// credentials keep the newest name their logs recorded, marked as deleted.
+pub(super) async fn current_names(
     tx: &mut toasty::Transaction<'_>,
     options: &mut FilterOptions,
 ) -> toasty::Result<()> {
@@ -260,10 +270,14 @@ async fn current_names(
             .map(|identity| identity.id.clone())
             .collect::<Vec<_>>()
     };
-    let rename = |identities: &mut [IdentityOption], names: BTreeMap<String, String>| {
+    let rename = |identities: &mut [IdentityOption],
+                  names: BTreeMap<String, String>,
+                  deleted: &dyn Fn(&str) -> bool| {
         for identity in identities.iter_mut() {
             if let Some(name) = names.get(&identity.id) {
                 identity.name.clone_from(name);
+            } else if deleted(&identity.id) {
+                identity.name.push_str(" (deleted)");
             }
         }
         identities
@@ -278,7 +292,11 @@ async fn current_names(
             .exec(&mut *tx)
             .await?
     };
-    rename(&mut options.virtual_keys, names.into_iter().collect());
+    rename(
+        &mut options.virtual_keys,
+        names.into_iter().collect(),
+        &|_| true,
+    );
     let credentials = if options.credentials.is_empty() {
         Vec::new()
     } else {
@@ -316,8 +334,11 @@ async fn current_names(
             (id, format!("{name} · {provider}"))
         })
         .collect();
-    rename(&mut options.credentials, credentials);
-    rename(&mut options.providers, providers);
+    rename(&mut options.credentials, credentials, &|id| {
+        id != KEYLESS_CREDENTIAL_ID
+    });
+    // Unnamed and unknown providers, such as `agy-cli`, keep showing their ID.
+    rename(&mut options.providers, providers, &|_| false);
     Ok(())
 }
 
@@ -331,11 +352,16 @@ pub(super) async fn snapshot_options(
         LogFilterOption::filter(fields.last_seen().ge(since))
     });
     let rows = query
-        .select((fields.kind(), fields.value(), fields.name()))
+        .select((
+            fields.kind(),
+            fields.value(),
+            fields.name(),
+            fields.last_seen(),
+        ))
         .exec(tx)
         .await?;
     let mut set = OptionSet::default();
-    for (kind, value, name) in rows {
+    for (kind, value, name, last_seen) in rows {
         match kind {
             FilterKind::Provider => OptionSet::value(&mut set.providers, value),
             FilterKind::Model => OptionSet::value(&mut set.models, value),
@@ -343,10 +369,10 @@ pub(super) async fn snapshot_options(
                 OptionSet::value(&mut set.paths, endpoint::filter_value(&value).to_owned());
             }
             FilterKind::VirtualKey => {
-                OptionSet::identity(&mut set.virtual_keys, Some(value), Some(name));
+                OptionSet::identity(&mut set.virtual_keys, Some(value), Some(name), last_seen);
             }
             FilterKind::Credential => {
-                OptionSet::identity(&mut set.credentials, Some(value), Some(name));
+                OptionSet::identity(&mut set.credentials, Some(value), Some(name), last_seen);
             }
         }
     }
@@ -368,16 +394,24 @@ pub(super) async fn scanned_options(
             fields.virtual_key_name(),
             fields.credential_id(),
             fields.credential_name(),
+            fields.created_at(),
         ))
         .exec(tx)
         .await?;
     let mut set = OptionSet::default();
-    for (provider, model, path, key_id, key_name, credential_id, credential_name) in rows {
+    for (provider, model, path, key_id, key_name, credential_id, credential_name, created_at) in
+        rows
+    {
         OptionSet::value(&mut set.providers, provider);
         OptionSet::value(&mut set.models, model);
         OptionSet::value(&mut set.paths, endpoint::filter_value(&path).to_owned());
-        OptionSet::identity(&mut set.virtual_keys, key_id, key_name);
-        OptionSet::identity(&mut set.credentials, credential_id, credential_name);
+        OptionSet::identity(&mut set.virtual_keys, key_id, key_name, created_at);
+        OptionSet::identity(
+            &mut set.credentials,
+            credential_id,
+            credential_name,
+            created_at,
+        );
     }
     Ok(set.finish())
 }
