@@ -1414,6 +1414,12 @@ export const LogSummary = zod
       .string()
       .nullable()
       .describe("Provider credential name snapshot, if known."),
+    endpoint: zod
+      .string()
+      .nullable()
+      .describe(
+        "Name grouping the path in the path filter, such as `Responses API`, if any.",
+      ),
     id: zod.int().describe("Database record identifier."),
     input_tokens: zod
       .int()
@@ -1519,6 +1525,12 @@ export const LogsResponse = zod
               .string()
               .nullable()
               .describe("Provider credential name snapshot, if known."),
+            endpoint: zod
+              .string()
+              .nullable()
+              .describe(
+                "Name grouping the path in the path filter, such as `Responses API`, if any.",
+              ),
             id: zod.int().describe("Database record identifier."),
             input_tokens: zod
               .int()

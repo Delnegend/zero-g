@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use toasty::stmt::{Expr, OrderByExpr};
 use tracing::error;
 
+use super::endpoint;
 use super::filter::{Filter, FilterOptions, StatusClass, json_array, options};
 use super::retention::{cutoff, read_retention, update_filter_options};
 use crate::database::{Database, transaction_with_retry};
@@ -406,6 +407,9 @@ pub(super) struct LogSummary {
     model: String,
     /// Request URI path.
     pub(super) path: String,
+    /// Name grouping the path in the path filter, such as `Responses API`, if any.
+    #[schema(required = true)]
+    endpoint: Option<String>,
     /// HTTP response status.
     status: i64,
     /// Elapsed request time in milliseconds.
@@ -437,6 +441,7 @@ impl From<RequestLog> for LogSummary {
             created_at: r.created_at,
             provider: r.provider,
             model: r.model,
+            endpoint: endpoint::name(&r.path).map(str::to_owned),
             path: r.path,
             status: r.status,
             latency_ms: r.latency_ms,

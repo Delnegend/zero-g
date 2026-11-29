@@ -81,11 +81,9 @@ function relativeDate(value: number): string {
     : formatDistanceToNow(date, { addSuffix: true });
 }
 
-function requestType(path: string): string {
-  if (path.endsWith("/chat/completions")) return "Chat completions";
-  if (path.endsWith("/responses")) return "Responses";
-  if (path.endsWith("/decisions")) return "Decisions";
-  return path;
+/** The name the path filter groups this request under, else its raw path. */
+function requestType(log: Log): string {
+  return log.endpoint ?? log.path;
 }
 
 function tokenCount(log: Log): string {
@@ -107,6 +105,7 @@ export function LogsTable({
   total,
   paging,
   onPagingChange,
+  providerNames,
 }: {
   logs: Log[];
   onSelect: (id: Log["id"], trigger: HTMLButtonElement) => void;
@@ -115,6 +114,8 @@ export function LogsTable({
   onPagingChange: (
     paging: Partial<Pick<LogsQuery, "page" | "limit" | "search" | "sort">>,
   ) => void;
+  /** Provider display names by ID; unknown IDs show as they are. */
+  providerNames: Map<string, string>;
 }) {
   const { page, limit, search, sort } = paging;
   const sorting: SortingState =
@@ -162,7 +163,8 @@ export function LogsTable({
           <>
             <div className="font-medium">{row.original.model}</div>
             <div className="text-xs text-muted-foreground">
-              {row.original.provider}
+              {providerNames.get(row.original.provider) ??
+                row.original.provider}
             </div>
           </>
         ),
@@ -175,7 +177,7 @@ export function LogsTable({
             title={row.original.path}
             className="inline-flex max-w-48 truncate rounded-sm bg-muted px-1.5 py-1 font-mono text-[11px] font-medium uppercase"
           >
-            {requestType(row.original.path)}
+            {requestType(row.original)}
           </span>
         ),
       },
@@ -206,7 +208,7 @@ export function LogsTable({
         ),
       },
     ],
-    [onSelect],
+    [onSelect, providerNames],
   );
   const table = useTable({
     features,
@@ -296,7 +298,7 @@ export function LogsTable({
                 <div className="min-w-0">
                   <p className="font-medium break-all">{log.model}</p>
                   <p className="text-xs break-all text-muted-foreground">
-                    {log.provider}
+                    {providerNames.get(log.provider) ?? log.provider}
                   </p>
                 </div>
                 <Button
@@ -313,7 +315,7 @@ export function LogsTable({
                 title={log.path}
                 className="mt-3 inline-block max-w-full rounded-sm bg-muted px-1.5 py-1 text-[11px] font-medium break-all uppercase"
               >
-                {requestType(log.path)}
+                {requestType(log)}
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                 <span className="text-muted-foreground">

@@ -24,7 +24,7 @@ import {
   type LogsQuery,
 } from "@/server/api/observability";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useCallback, useRef, useState, type RefObject } from "react";
+import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
 import type { LogList } from "@/server/api/observability";
 import type { LogEntry } from "@/server/api/generated/schemas";
 
@@ -152,10 +152,16 @@ export function RequestLogs({
   paging,
   onPagingChange,
 }: RequestLogsProps) {
+  const providers = data?.filter_options.providers;
+  const providerNames = useMemo(
+    () => new Map(providers?.map(({ id, name }) => [id, name])),
+    [providers],
+  );
   return (
     <>
       <LogsTable
         logs={data?.logs ?? []}
+        providerNames={providerNames}
         total={data?.total ?? 0}
         paging={paging}
         onPagingChange={onPagingChange}
@@ -178,8 +184,9 @@ export function RequestLogs({
               <DrawerHeader>
                 <DrawerTitle>Request details</DrawerTitle>
                 <DrawerDescription className="break-all">
-                  {selected.provider} / {selected.model} ·{" "}
-                  {formatTimestamp(selected.created_at)} · ID {selected.id}
+                  {providerNames.get(selected.provider) ?? selected.provider} /{" "}
+                  {selected.model} · {formatTimestamp(selected.created_at)} · ID{" "}
+                  {selected.id}
                 </DrawerDescription>
               </DrawerHeader>
               <div className="min-h-0 overflow-y-auto overscroll-contain p-4">

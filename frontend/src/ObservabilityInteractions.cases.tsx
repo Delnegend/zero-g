@@ -24,6 +24,7 @@ test("search and inspect a request in LLM logs", async () => {
     latency_ms: 123,
     model: "model-a",
     path: "/v1/chat/completions",
+    endpoint: "Chat Completions API",
     provider: "alpha",
     request_body: '{"prompt":"hello"}',
     response_body: '{"answer":"world"}',
@@ -43,9 +44,10 @@ test("search and inspect a request in LLM logs", async () => {
     assert.equal(parsed.searchParams.has("since"), false);
     if (parsed.pathname === "/api/logs/42") return Response.json(log);
     const search = (parsed.searchParams.get("search") ?? "").toLowerCase();
-    const logs = [log, { ...log, id: 43, path: "/v1/decisions" }].filter(
-      (entry) => entry.path.includes(search),
-    );
+    const logs = [
+      log,
+      { ...log, id: 43, path: "/v1/decisions", endpoint: "Decisions API" },
+    ].filter((entry) => entry.path.includes(search));
     return Response.json({
       retention_cutoff: 0,
       page: 1,
@@ -56,7 +58,7 @@ test("search and inspect a request in LLM logs", async () => {
           summary,
       ),
       filter_options: {
-        providers: [{ id: "alpha", name: "alpha" }],
+        providers: [{ id: "alpha", name: "Alpha Cloud" }],
         models: ["model-a"],
         paths: ["/v1/chat/completions", "/v1/decisions"],
         virtual_keys: [{ id: "vk-1", name: "CI key" }],
@@ -77,8 +79,9 @@ test("search and inspect a request in LLM logs", async () => {
   const history = createMemoryHistory({ initialEntries: ["/llm-logs"] });
   const router = createRouter({ routeTree, history });
   mount(<RouterProvider router={router} />);
-  assert.ok((await screen.findAllByText("Decisions")).length > 0);
-  assert.ok(screen.getAllByText("Chat completions").length > 0);
+  assert.ok((await screen.findAllByText("Decisions API")).length > 0);
+  assert.ok(screen.getAllByText("Chat Completions API").length > 0);
+  assert.ok(screen.getAllByText("Alpha Cloud").length > 0);
   assert.equal(
     requests.some((url) => url.pathname === "/api/logs/42"),
     false,
@@ -100,7 +103,7 @@ test("search and inspect a request in LLM logs", async () => {
     (await screen.findAllByRole("button", { name: "View request 42" }))[0],
   );
   const details = await screen.findByRole("dialog");
-  assert.ok(within(details).getByText(/alpha \/ model-a/));
+  assert.ok(within(details).getByText(/Alpha Cloud \/ model-a/));
   assert.ok(within(details).getByText("CI key"));
   assert.ok(within(details).getByText("Primary account"));
   assert.ok(within(details).getByText("123 ms"));
@@ -123,6 +126,7 @@ test("LLM log filters load matching requests and reset pagination", async () => 
     provider,
     model: "test-model",
     path: "/v1/responses",
+    endpoint: "Responses API",
     status: 200,
     created_at: 1700000000,
     latency_ms: 100,

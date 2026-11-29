@@ -3525,6 +3525,7 @@
           "provider",
           "model",
           "path",
+          "endpoint",
           "status",
           "latency_ms",
           "input_tokens",
@@ -3547,6 +3548,10 @@
           "credential_name": {
             "type": ["string", "null"],
             "description": "Provider credential name snapshot, if known."
+          },
+          "endpoint": {
+            "type": ["string", "null"],
+            "description": "Name grouping the path in the path filter, such as `Responses API`, if any."
           },
           "id": {
             "type": "integer",

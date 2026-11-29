@@ -348,6 +348,7 @@ async fn filter_options_use_current_identity_names() {
 /// Known APIs and AGY observations are listed and filtered under one name each,
 /// while other paths stay exact.
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn path_filter_groups_known_endpoints() {
     let path = std::env::temp_dir().join(format!("zero-g-paths-test-{}.db", uuid::Uuid::new_v4()));
     let database = Database::open(path.to_str().unwrap()).await.unwrap();
@@ -397,6 +398,20 @@ async fn path_filter_groups_known_endpoints() {
         expected
     );
     assert_eq!(scanned_json(&database, None, None).await["paths"], expected);
+    let endpoints: std::collections::BTreeMap<String, Value> = logs_json(&database).await["logs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|log| {
+            (
+                log["path"].as_str().unwrap().to_owned(),
+                log["endpoint"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(endpoints["/codex/abc/v1/responses/"], "Responses API");
+    assert_eq!(endpoints["/v1/agy/observations/00aa"], "AGY Observations");
+    assert_eq!(endpoints["/auth/logout"], Value::Null);
     let matching = |selected: &[&str]| {
         let filter = Filter {
             paths: selected.iter().map(|value| (*value).to_owned()).collect(),
