@@ -1,6 +1,6 @@
 [install]
-# Quarantine newly published package versions for 14 days.
-minimumReleaseAge = 1209600
+# Quarantine newly published package versions for 7 days.
+minimumReleaseAge = 604800
 
 [test]
 preload = "./happydom.ts"
