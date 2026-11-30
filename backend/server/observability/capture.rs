@@ -69,8 +69,7 @@ pub(in crate::server) async fn capture(
     let response = next
         .run(Request::from_parts(parts, Body::from(body.clone())))
         .await;
-    let identity = identity.snapshot();
-    let authenticated = identity.virtual_key_id.is_some();
+    let authenticated = identity.snapshot().virtual_key_id.is_some();
     let (request_body, provider, model) = if authenticated {
         let request_body = String::from_utf8_lossy(&body).into_owned();
         let namespaced_model = serde_json::from_slice::<Value>(&body)
@@ -130,6 +129,8 @@ pub(in crate::server) async fn capture(
                             value.get("object").and_then(Value::as_str) == Some("response")
                                 && value.get("status").and_then(Value::as_str) == Some("failed")
                         }));
+                // Read late: a stream can pick its credential after the headers went out.
+                let identity = identity.snapshot();
                 let log = LogEntry {
                     id: 0,
                     created_at: now(),
@@ -523,12 +524,18 @@ mod tests {
                 axum::Extension(identity): axum::Extension<RequestIdentity>| async move {
                 if id != "anonymous" {
                     identity.set_virtual_key(&id, &format!("name-{id}"));
-                    if id != "failed" {
+                    if id != "failed" && id != "late" {
                         identity.set_credential(&id, &format!("credential-{id}"));
                     }
                 }
                 tokio::task::yield_now().await;
-                Body::from_stream(futures_util::stream::once(async { Ok::<_, std::convert::Infallible>(Bytes::from_static(b"response")) }))
+                // "late" picks its credential mid-stream, as a kept-alive Claude stream does.
+                Body::from_stream(futures_util::stream::once(async move {
+                    if id == "late" {
+                        identity.set_credential(&id, &format!("credential-{id}"));
+                    }
+                    Ok::<_, std::convert::Infallible>(Bytes::from_static(b"response"))
+                }))
             }))
             .route_layer(middleware::from_fn_with_state(database.clone(), capture))
             .with_state(database.clone());
@@ -543,9 +550,10 @@ mod tests {
             app.clone().oneshot(request("a")),
             app.clone().oneshot(request("b")),
             app.clone().oneshot(request("failed")),
-            app.clone().oneshot(request("anonymous"))
+            app.clone().oneshot(request("anonymous")),
+            app.clone().oneshot(request("late"))
         );
-        for response in <[_; 4]>::from(responses) {
+        for response in <[_; 5]>::from(responses) {
             to_bytes(response.unwrap().into_body(), usize::MAX)
                 .await
                 .unwrap();
@@ -559,7 +567,7 @@ mod tests {
                 )
                 .await
                 .unwrap();
-                if result.logs.len() == 4 {
+                if result.logs.len() == 5 {
                     break result.logs;
                 }
                 tokio::task::yield_now().await;
