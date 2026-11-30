@@ -363,3 +363,116 @@ async fn key_restrictions_are_enforced_before_sending() {
     }
     assert!(seen.lock().unwrap().is_empty());
 }
+
+/// A reply that arrives after `delay`.
+async fn delayed(delay: Duration, reply: Response) -> Response {
+    tokio::time::sleep(delay).await;
+    reply
+}
+
+/// A reply inside the grace period keeps its real status and headers.
+#[tokio::test]
+async fn quick_reply_is_returned_unchanged() {
+    let mut refusal = error(StatusCode::TOO_MANY_REQUESTS, "slow down");
+    refusal
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+    let response = keep_alive(
+        delayed(Duration::ZERO, refusal),
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "60");
+}
+
+/// A slow stream starts at once with comments, then relays Anthropic's events unchanged.
+#[tokio::test]
+async fn slow_stream_is_kept_alive_then_relayed() {
+    let events = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    let upstream = ([(header::CONTENT_TYPE, "text/event-stream")], events).into_response();
+    let response = tokio::time::timeout(
+        Duration::from_millis(200),
+        keep_alive(
+            delayed(Duration::from_millis(400), upstream),
+            Duration::from_millis(50),
+            Duration::from_millis(100),
+        ),
+    )
+    .await
+    .expect("headers must go out once the grace period ends");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/event-stream"
+    );
+    let body = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let rest = body.strip_suffix(events).unwrap();
+    assert!(rest.len() >= 2 * KEEPALIVE.len(), "{body:?}");
+    assert!(
+        rest.split_inclusive("\n\n")
+            .all(|part| part.as_bytes() == KEEPALIVE)
+    );
+}
+
+/// A refusal after the stream started arrives as Anthropic's `error` event with its delay.
+#[tokio::test]
+async fn late_refusal_becomes_error_event() {
+    let mut refusal = error(StatusCode::TOO_MANY_REQUESTS, "slow down");
+    refusal
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+    let response = keep_alive(
+        delayed(Duration::from_millis(100), refusal),
+        Duration::from_millis(20),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let event = body.strip_prefix(": keep-alive\n\n").unwrap();
+    let data = event
+        .strip_prefix("event: error\ndata: ")
+        .and_then(|rest| rest.strip_suffix("\n\n"))
+        .unwrap();
+    let value: Value = serde_json::from_str(data).unwrap();
+    assert_eq!(value["error"]["type"], "rate_limit_error");
+    assert_eq!(value["error"]["message"], "slow down (retry after 60 s)");
+}
+
+/// A non-Anthropic error body still produces a well-formed error event.
+#[tokio::test]
+async fn late_plain_failure_becomes_error_event() {
+    let failure = (StatusCode::BAD_GATEWAY, "upstream\nbroke").into_response();
+    let response = keep_alive(
+        delayed(Duration::from_millis(100), failure),
+        Duration::from_millis(20),
+        Duration::from_secs(5),
+    )
+    .await;
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let body = std::str::from_utf8(&body).unwrap();
+    let data = body
+        .lines()
+        .find_map(|line| line.strip_prefix("data: "))
+        .unwrap();
+    let value: Value = serde_json::from_str(data).unwrap();
+    assert_eq!(value["error"]["type"], "api_error");
+    assert_eq!(
+        value["error"]["message"],
+        "Anthropic returned HTTP 502 Bad Gateway"
+    );
+}

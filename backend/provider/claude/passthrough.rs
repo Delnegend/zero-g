@@ -3,12 +3,17 @@
 //! Bodies are forwarded byte for byte with only the token swapped. Clients must send their
 //! own Claude Code identity; the gateway adds none.
 
-use axum::body::Bytes;
+use std::pin::Pin;
+use std::time::Duration;
+
+use axum::body::{Body, BodyDataStream, Bytes};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
-use serde_json::json;
+use futures_util::StreamExt;
+use serde_json::{Value, json};
 
 use super::upstream as client;
+use crate::provider::registry::Provider;
 use crate::provider::{common::request_identity::RequestIdentity, registry};
 use crate::server::{AppState, settings::Permissions};
 
@@ -33,8 +38,19 @@ const DROPPED: [&str; 14] = [
     "accept-encoding",
 ];
 
-/// Anthropic-shaped error response, which Anthropic clients display verbatim.
-pub(crate) fn error(status: StatusCode, message: &str) -> Response {
+/// How long a streamed request may wait for Anthropic before the gateway starts the reply
+/// itself. Proxies in front of the gateway, such as Cloudflare, give up after 100-120 s of
+/// silence, so this stays well below that while letting quick refusals keep their real status.
+const STREAM_GRACE: Duration = Duration::from_secs(20);
+/// Gap between keep-alive comments while a started stream still waits for Anthropic.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+/// An SSE comment line, which event-stream clients ignore.
+const KEEPALIVE: &[u8] = b": keep-alive\n\n";
+/// Largest upstream error body turned into a stream error event.
+const ERROR_BODY_LIMIT: usize = 64 * 1024;
+
+/// Anthropic's error object for `status`.
+fn error_body(status: StatusCode, message: &str) -> Value {
     let kind = match status.as_u16() {
         400 => "invalid_request_error",
         401 => "authentication_error",
@@ -44,11 +60,12 @@ pub(crate) fn error(status: StatusCode, message: &str) -> Response {
         429 => "rate_limit_error",
         _ => "api_error",
     };
-    (
-        status,
-        Json(json!({"type": "error", "error": {"type": kind, "message": message}})),
-    )
-        .into_response()
+    json!({"type": "error", "error": {"type": kind, "message": message}})
+}
+
+/// Anthropic-shaped error response, which Anthropic clients display verbatim.
+pub(crate) fn error(status: StatusCode, message: &str) -> Response {
+    (status, Json(error_body(status, message))).into_response()
 }
 
 /// Client headers minus credentials, with the beta flags a subscription token needs.
@@ -147,12 +164,39 @@ async fn forward(
             "Model is not allowed for this virtual key",
         );
     }
-    let upstream_headers = upstream_headers(headers);
+    let streaming = value.get("stream").and_then(Value::as_bool) == Some(true);
+    let reply = reply(
+        state.clone(),
+        provider,
+        url.to_owned(),
+        model.to_owned(),
+        upstream_headers(headers),
+        body,
+        identity.cloned(),
+    );
+    if streaming {
+        keep_alive(reply, STREAM_GRACE, KEEPALIVE_INTERVAL).await
+    } else {
+        reply.await
+    }
+}
+
+/// Send the prepared request through the credential pool and shape Anthropic's answer.
+async fn reply(
+    state: AppState,
+    provider: Provider,
+    url: String,
+    model: String,
+    upstream_headers: HeaderMap,
+    body: Bytes,
+    identity: Option<RequestIdentity>,
+) -> Response {
+    let url = url.as_str();
     let attempt = client::first_accepted_at(
         &state.settings,
         &provider,
         origin(url),
-        model,
+        &model,
         |creds, _credential| {
             let headers = upstream_headers.clone();
             let body = body.clone();
@@ -201,6 +245,94 @@ async fn forward(
         }
         Err(client::Refusal::Failed(status, message)) => error(status, &message),
     }
+}
+
+/// A reply that has not arrived yet.
+type PendingReply = Pin<Box<dyn Future<Output = Response> + Send>>;
+
+/// Where a started keep-alive stream is.
+enum Phase {
+    /// Still waiting for Anthropic; a comment goes out on every tick.
+    Waiting(PendingReply, tokio::time::Interval),
+    /// Relaying Anthropic's event stream unchanged.
+    Relaying(BodyDataStream),
+    /// Finished after a final error event.
+    Done,
+}
+
+/// Return `reply` unchanged when it arrives within `grace`. Otherwise start a 200 event
+/// stream at once and send SSE comments every `interval` until it does, so a fronting proxy
+/// sees traffic instead of timing out. A late refusal becomes an Anthropic `error` event,
+/// the same way Anthropic reports failures that happen mid-stream.
+async fn keep_alive<F>(reply: F, grace: Duration, interval: Duration) -> Response
+where
+    F: Future<Output = Response> + Send + 'static,
+{
+    let mut reply: PendingReply = Box::pin(reply);
+    if let Ok(response) = tokio::time::timeout(grace, &mut reply).await {
+        return response;
+    }
+    // The first tick fires immediately, so the client gets bytes the moment headers go out.
+    let ticks = tokio::time::interval(interval);
+    let stream = futures_util::stream::unfold(Phase::Waiting(reply, ticks), advance);
+    (
+        [
+            (header::CONTENT_TYPE, "text/event-stream"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+/// Produce the next chunk of a keep-alive stream.
+async fn advance(phase: Phase) -> Option<(Result<Bytes, axum::Error>, Phase)> {
+    match phase {
+        Phase::Waiting(mut reply, mut ticks) => {
+            tokio::select! {
+                biased;
+                response = &mut reply => {
+                    if response.status().is_success() {
+                        let mut data = response.into_body().into_data_stream();
+                        data.next().await.map(|chunk| (chunk, Phase::Relaying(data)))
+                    } else {
+                        Some((Ok(error_event(response).await), Phase::Done))
+                    }
+                }
+                _ = ticks.tick() => Some((Ok(Bytes::from_static(KEEPALIVE)), Phase::Waiting(reply, ticks))),
+            }
+        }
+        Phase::Relaying(mut data) => data
+            .next()
+            .await
+            .map(|chunk| (chunk, Phase::Relaying(data))),
+        Phase::Done => None,
+    }
+}
+
+/// Turn a refusal that arrived after the stream started into an Anthropic `error` event.
+async fn error_event(response: Response) -> Bytes {
+    let status = response.status();
+    let retry_after = response
+        .headers()
+        .get(header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let body = axum::body::to_bytes(response.into_body(), ERROR_BODY_LIMIT)
+        .await
+        .unwrap_or_default();
+    let mut value = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .filter(|value| value.get("type").and_then(Value::as_str) == Some("error"))
+        .unwrap_or_else(|| error_body(status, &format!("Anthropic returned HTTP {status}")));
+    // The status line is already sent, so the retry delay travels in the message instead.
+    if let Some(secs) = retry_after
+        && let Some(Value::String(message)) = value.pointer_mut("/error/message")
+    {
+        *message = format!("{message} (retry after {secs} s)");
+    }
+    // Serializing compactly keeps the payload on the single `data:` line SSE requires.
+    Bytes::from(format!("event: error\ndata: {value}\n\n"))
 }
 
 #[cfg(test)]
