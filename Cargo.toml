@@ -66,12 +66,13 @@ toml = "1.1.8"
 workspace = true
 
 [workspace.lints.rust]
+missing_docs = "deny"
 unreachable_pub = "warn"
 
 [workspace.lints.clippy]
 pedantic = { level = "deny", priority = -1 }
 nursery = { level = "deny", priority = -1 }
-missing_docs_in_private_items = "warn"
+missing_docs_in_private_items = "deny"
 redundant_pub_crate = "allow"
 unwrap_used = "deny"
 expect_used = "deny"

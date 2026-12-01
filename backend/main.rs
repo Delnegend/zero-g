@@ -1,3 +1,5 @@
+//! OpenAI-compatible gateway server and dashboard API.
+
 /// `OpenAPI` contract for the public and dashboard APIs.
 mod contract;
 /// Database connection and transaction retry support.

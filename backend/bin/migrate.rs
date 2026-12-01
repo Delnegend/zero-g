@@ -1,3 +1,5 @@
+//! Database migration CLI for the gateway's persistent models.
+
 /// Persistent models registered with the migration CLI.
 #[path = "../storage.rs"]
 mod storage;

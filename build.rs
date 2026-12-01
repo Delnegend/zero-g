@@ -1,5 +1,11 @@
+//! Embed OAuth client identifiers and compile the Cursor agent protocol.
+
 use std::{error::Error, fs, path::Path};
 
+/// Validates provider OAuth configuration and generates Cursor protocol bindings.
+///
+/// # Errors
+/// Returns an error if the configuration is invalid or protocol generation fails.
 fn main() -> Result<(), Box<dyn Error>> {
     let path = Path::new("backend/provider/oauth-clients.toml");
     println!("cargo:rerun-if-changed={}", path.display());
