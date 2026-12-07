@@ -4,6 +4,8 @@ mod auth;
 pub(crate) mod dashboard_login;
 /// Model sizes and prices.
 mod models;
+/// Compatibility fixes for Responses requests to the gateway.
+mod responses;
 /// Usage recorded from gateway responses.
 pub(crate) mod usage;
 
@@ -72,6 +74,11 @@ pub(crate) async fn send(
     body: Option<Bytes>,
     identity: Option<&RequestIdentity>,
 ) -> Result<reqwest::Response, ProxyError> {
+    let body = if method == Method::POST && path == "responses" {
+        body.map(responses::normalize)
+    } else {
+        body
+    };
     let credentials = credentials::list(settings, provider)
         .await
         .map_err(|_| settings_error())?;
