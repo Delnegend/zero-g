@@ -4,6 +4,6 @@
         (status = 401, description = "Dashboard authentication required")))]
 pub(super) async fn redoc() -> axum::response::Html<&'static str> {
     axum::response::Html(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Zero-G API</title></head><body style="margin:0"><redoc spec-url="/api/openapi.json"></redoc><script src="/redoc.standalone.js"></script></body></html>"#,
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Zero-G API</title></head><body style="margin:0"><div id="redoc"></div><script type="module" src="/redoc.standalone.js"></script></body></html>"#,
     )
 }

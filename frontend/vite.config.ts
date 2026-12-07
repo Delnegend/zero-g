@@ -2,7 +2,6 @@ import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import http from "node:http";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
@@ -79,16 +78,13 @@ function dashboardAuth(): Plugin {
 function redocBundle(): Plugin {
   return {
     name: "redoc-bundle",
-    generateBundle() {
+    apply: "build",
+    buildStart() {
+      // Bundle ReDoc with the locked dependencies, including DOMPurify.
       this.emitFile({
-        type: "asset",
+        type: "chunk",
+        id: path.resolve(import.meta.dirname, "src/redoc.tsx"),
         fileName: "redoc.standalone.js",
-        source: readFileSync(
-          path.resolve(
-            import.meta.dirname,
-            "node_modules/redoc/bundles/redoc.standalone.js",
-          ),
-        ),
       });
     },
   };
