@@ -131,20 +131,27 @@ pub(in crate::server) async fn capture(
                         }));
                 // Read late: a stream can pick its credential after the headers went out.
                 let identity = identity.snapshot();
+                // An error reply is final even if the client hangs up before its last byte.
+                let status = if status < 400 && (response_failed || transport_failed) {
+                    502
+                } else if completed || status >= 400 {
+                    status
+                } else {
+                    499
+                };
+                // Request bodies are large and only worth keeping to debug a failure.
+                let request_body = if status >= 400 {
+                    request_body
+                } else {
+                    String::new()
+                };
                 let log = LogEntry {
                     id: 0,
                     created_at: now(),
                     provider,
                     model,
                     path,
-                    // An error reply is final even if the client hangs up before its last byte.
-                    status: if status < 400 && (response_failed || transport_failed) {
-                        502
-                    } else if completed || status >= 400 {
-                        status
-                    } else {
-                        499
-                    },
+                    status,
                     latency_ms: i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX),
                     input_tokens,
                     output_tokens,
@@ -498,7 +505,11 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let log = serde_json::to_value(&log).unwrap();
-            assert_eq!(log["request_body"], request);
+            // Only failed requests keep their request body.
+            assert_eq!(
+                log["request_body"],
+                if status >= 400 { request } else { "" }
+            );
             assert_eq!(log["provider"], provider);
             assert_eq!(log["model"], model);
             assert_eq!(log["path"], route);
@@ -735,6 +746,8 @@ mod tests {
         let logs = details;
         let large = logs.iter().find(|log| log.path == "/large").unwrap();
         assert_eq!(large.status, 200);
+        // A successful request does not keep its request body.
+        assert_eq!(large.request_body.as_deref(), Some(""));
         let large_body = large.response_body.as_deref().unwrap();
         assert!(large_body.len() <= RESPONSE_CAPTURE_LIMIT);
         assert!(large_body.starts_with(&"a".repeat(RESPONSE_CAPTURE_LIMIT - 1)));
@@ -749,6 +762,11 @@ mod tests {
         assert_eq!(anonymous.model, "");
         let error = logs.iter().find(|log| log.path == "/error").unwrap();
         assert_eq!(error.status, 502);
+        // A failed request keeps its request body for debugging.
+        assert_eq!(
+            error.request_body.as_deref(),
+            Some(r#"{"model":"evil/model","secret":"attacker payload"}"#)
+        );
         assert_eq!(error.response_body.as_deref(), Some("partial"));
         assert!(error.input_tokens.is_none());
         assert!(error.output_tokens.is_none());

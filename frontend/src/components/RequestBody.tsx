@@ -8,7 +8,9 @@ export function RequestBody({ body }: { body: unknown }) {
     if (formatted.json) return formatted;
     return {
       text:
-        typeof body === "string" ? body || "Empty body" : "No body recorded",
+        typeof body === "string"
+          ? body || "Not saved (kept only for failed requests)"
+          : "No body recorded",
       json: false,
     };
   }, [body]);
