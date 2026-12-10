@@ -23,12 +23,12 @@ path = "backend/bin/migrate.rs"
 [dependencies]
 tokio = { version = "1.54.1", features = ["full"] }
 axum = { version = "0.8.9", features = ["tokio"] }
-# Temporary git pin until 0.1.1 is published and clears the 7-day registry cooldown.
-axum-auth-gate = { git = "https://github.com/Delnegend/axum-auth-gate", rev = "7b889cab1fdcb3580aae4907247f99051100d303", features = ["openapi"] }
+# Use the Git revision with the Serde fix until a patched registry release is eligible.
+axum-auth-gate = { git = "https://github.com/Delnegend/axum-auth-gate", rev = "22bd90c343f801e18504887d7a546a7de0896c56", features = ["openapi"] }
 tower = "0.5.3"
 tower-http = { version = "0.6.11", features = ["cors", "trace"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "json", "stream", "http2"] }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 utoipa = "5.5.0"

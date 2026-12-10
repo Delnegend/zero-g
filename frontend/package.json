@@ -32,7 +32,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "happy-dom": "^21.0.4",
-    "orval": "^8.48.0",
+    "orval": "^8.51.0",
     "oxc-transform-react": "^0.152.0",
     "oxlint": "^1.93.0",
     "oxlint-tailwindcss": "^1.17.1",

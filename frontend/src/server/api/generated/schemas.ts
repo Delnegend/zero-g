@@ -2090,6 +2090,7 @@ export const ResetCredits = zod
 export type ResetCredits = zod.input<typeof ResetCredits>;
 export type ResetCreditsOutput = zod.output<typeof ResetCredits>;
 
+export const settingsResponseBodyRetentionDaysMin = 1;
 export const settingsResponseBodyRetentionDaysMax = 36500;
 
 export const settingsResponseDiscoveryIntervalMinutesMin = 0;
@@ -2103,7 +2104,7 @@ export const SettingsResponse = zod
   .object({
     body_retention_days: zod
       .int()
-      .min(1)
+      .min(settingsResponseBodyRetentionDaysMin)
       .max(settingsResponseBodyRetentionDaysMax)
       .describe(
         "Number of days to retain captured request and response bodies.",
@@ -2131,6 +2132,8 @@ export const SettingsResponse = zod
 export type SettingsResponse = zod.input<typeof SettingsResponse>;
 export type SettingsResponseOutput = zod.output<typeof SettingsResponse>;
 
+export const updateKeyNameMin = 1;
+
 export const UpdateKey = zod
   .object({
     expires_at: zod
@@ -2141,7 +2144,11 @@ export const UpdateKey = zod
       .array(zod.string())
       .nullish()
       .describe("List of model IDs permitted for this key."),
-    name: zod.string().min(1).nullish().describe("Human-friendly name."),
+    name: zod
+      .string()
+      .min(updateKeyNameMin)
+      .nullish()
+      .describe("Human-friendly name."),
     providers: zod
       .array(zod.string())
       .nullish()
@@ -2172,6 +2179,7 @@ export const UpdateProvider = zod
 export type UpdateProvider = zod.input<typeof UpdateProvider>;
 export type UpdateProviderOutput = zod.output<typeof UpdateProvider>;
 
+export const updateSettingsBodyRetentionDaysMin = 1;
 export const updateSettingsBodyRetentionDaysMax = 36500;
 
 export const updateSettingsDiscoveryIntervalMinutesMin = 0;
@@ -2185,7 +2193,7 @@ export const UpdateSettings = zod
   .object({
     body_retention_days: zod
       .int()
-      .min(1)
+      .min(updateSettingsBodyRetentionDaysMin)
       .max(updateSettingsBodyRetentionDaysMax)
       .nullish()
       .describe("Optional body retention in days."),
@@ -2248,6 +2256,8 @@ export const CreateKeyBody = zod
 export type CreateKeyBody = zod.input<typeof CreateKeyBody>;
 export type CreateKeyBodyOutput = zod.output<typeof CreateKeyBody>;
 
+export const updateKeyBodyNameMin = 1;
+
 export const UpdateKeyBody = zod
   .object({
     expires_at: zod
@@ -2258,7 +2268,11 @@ export const UpdateKeyBody = zod
       .array(zod.string())
       .nullish()
       .describe("List of model IDs permitted for this key."),
-    name: zod.string().min(1).nullish().describe("Human-friendly name."),
+    name: zod
+      .string()
+      .min(updateKeyBodyNameMin)
+      .nullish()
+      .describe("Human-friendly name."),
     providers: zod
       .array(zod.string())
       .nullish()
@@ -2454,6 +2468,7 @@ export type SaveOpenrouterManagementKeyBodyOutput = zod.output<
   typeof SaveOpenrouterManagementKeyBody
 >;
 
+export const updateSettingsBodyBodyRetentionDaysMin = 1;
 export const updateSettingsBodyBodyRetentionDaysMax = 36500;
 
 export const updateSettingsBodyDiscoveryIntervalMinutesMin = 0;
@@ -2467,7 +2482,7 @@ export const UpdateSettingsBody = zod
   .object({
     body_retention_days: zod
       .int()
-      .min(1)
+      .min(updateSettingsBodyBodyRetentionDaysMin)
       .max(updateSettingsBodyBodyRetentionDaysMax)
       .nullish()
       .describe("Optional body retention in days."),
