@@ -157,6 +157,11 @@ export function CredentialUsage({
         </p>
       )}
       {connected &&
+        // A failed usage call usually means the login is bad, so the resets
+        // call fails for the same reason. Show one error, not two. (If old
+        // usage data is still on screen the failure is a refresh blip, so
+        // keep the resets visible.)
+        !(usage.isError && !usage.data) &&
         RESET_PROVIDERS.includes(
           providerKind as (typeof RESET_PROVIDERS)[number],
         ) && (

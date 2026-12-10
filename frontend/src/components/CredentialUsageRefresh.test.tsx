@@ -164,3 +164,33 @@ test("an initial failure can be retried and disconnected credentials do not fetc
   assert.ok(await connectedView.findByText("$5.00"));
   await testingLibrary.waitFor(() => assert.equal(calls, 2));
 });
+
+test("when usage and resets both fail, only the usage error is shown", async () => {
+  globalThis.fetch = (async () =>
+    new Response("Codex request failed with status 401", {
+      status: 401,
+    })) as typeof fetch;
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const view = testingLibrary.render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <CredentialUsage
+          providerId="codex"
+          credentialId="account"
+          credentialName="Account"
+          providerKind="codex"
+          connected
+        />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+
+  assert.match(
+    (await view.findByRole("alert")).textContent ?? "",
+    /Usage unavailable: .*401/,
+  );
+  assert.equal(view.queryByText(/Resets unavailable/), null);
+});
