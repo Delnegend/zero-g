@@ -223,8 +223,13 @@ test("create restricted keys, edit expiration, and retain revoked metadata", asy
   await user.click(
     within(confirmation).getByRole("button", { name: "Revoke" }),
   );
-  await screen.findByText("Revoked");
   await screen.findByText("Key revoked successfully.");
+  // Revoked keys are hidden by default, behind a toggle.
+  assert.equal(screen.queryByText("Revoked"), null);
+  await user.click(
+    screen.getByRole("checkbox", { name: /Show revoked \(1\)/ }),
+  );
+  await screen.findByText("Revoked");
   const undoButton = screen.getByRole("button", { name: "Undo" });
   await user.click(undoButton);
   await screen.findByText("Key restored successfully.");

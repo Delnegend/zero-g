@@ -197,6 +197,9 @@ test("a later independent key-list refetch clears the stale-list warning", async
   await act(async () => {
     await state.client.refetchQueries({ queryKey: ["virtual-keys"] });
   });
+  await user.click(
+    await screen.findByRole("checkbox", { name: /Show revoked \(1\)/ }),
+  );
   await screen.findByText("Revoked");
   await waitFor(() =>
     assert.equal(screen.queryByText(/key list could not be refreshed/), null),
@@ -244,6 +247,9 @@ for (const operation of ["revoke", "expiration"] as const) {
       assert.equal(screen.queryByText(/key list could not be refreshed/), null),
     );
     if (operation === "revoke") {
+      await user.click(
+        await screen.findByRole("checkbox", { name: /Show revoked \(1\)/ }),
+      );
       await screen.findByText("Revoked");
       assert.equal(
         (

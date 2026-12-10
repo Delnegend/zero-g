@@ -9,6 +9,7 @@ import { RowsSkeleton } from "@/components/Loading";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -70,11 +71,16 @@ export function KeysPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [revokeKey, setRevokeKey] = useState<VirtualKey | null>(null);
   const [editKey, setEditKey] = useState<VirtualKey | null>(null);
+  const [showRevoked, setShowRevoked] = useState(false);
   const refreshError =
     (success || mutationSuccess) && keysQuery.error
       ? message(keysQuery.error)
       : "";
   const keys = keysQuery.data?.keys ?? [];
+  const revokedCount = keys.filter((key) => key.revoked_at != null).length;
+  const visibleKeys = showRevoked
+    ? keys
+    : keys.filter((key) => key.revoked_at == null);
   const catalogErrors =
     catalogQuery.data?.providers.filter((provider) => provider.error) ?? [];
   const optionsUnavailable =
@@ -325,7 +331,18 @@ export function KeysPage() {
         </DialogContent>
       </Dialog>
       <Card className="mt-6 p-5">
-        <h2 className="text-lg font-semibold">Existing keys</h2>
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="text-lg font-semibold">Existing keys</h2>
+          {revokedCount > 0 && (
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+              <Checkbox
+                checked={showRevoked}
+                onCheckedChange={(checked) => setShowRevoked(checked === true)}
+              />
+              Show revoked ({revokedCount})
+            </label>
+          )}
+        </div>
         {keysQuery.isPending ? (
           <div className="mt-4">
             <RowsSkeleton label="Loading virtual keys" />
@@ -334,9 +351,14 @@ export function KeysPage() {
           <p className="mt-4 text-sm text-muted-foreground">
             No keys created yet.
           </p>
+        ) : visibleKeys.length === 0 ? (
+          <p className="mt-4 text-sm text-muted-foreground">
+            No active keys. {revokedCount} revoked{" "}
+            {revokedCount === 1 ? "key is" : "keys are"} hidden.
+          </p>
         ) : (
           <ul className="divide-y">
-            {keys.map((key) => (
+            {visibleKeys.map((key) => (
               <li
                 key={key.id}
                 className="flex items-center justify-between gap-4 py-4"
