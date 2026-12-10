@@ -3,7 +3,7 @@
  * Do not edit manually.
  * zero-g
  * OpenAI-compatible AI gateway for multiple providers
- * OpenAPI spec version: 1.12.1
+ * OpenAPI spec version: 1.13.0
  */
 import {
   ClaudePollResponse,
