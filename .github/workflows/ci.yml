@@ -17,38 +17,16 @@ permissions:
 
 jobs:
   check:
-    name: Check (just check)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
-        with:
-          components: rustfmt, clippy
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: "zero-g"
-          # Branches restore main's cache; saving one per branch filled the
-          # 10 GB repository limit and pushed out the release build cache.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Setup Just
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.4.4"
-
-      - name: Install frontend dependencies
-        run: cd frontend && bun install --frozen-lockfile
-
-      - name: Run verification
-        shell: bash
-        run: just check
+    name: Check
+    uses: Delnegend/actions/.github/workflows/reusable-rust-ci.yml@main  # nosemgrep
+    permissions:
+      contents: read
+    with:
+      cache: true
+      cache-shared-key: zero-g
+      bun: true
+      bun-version: "1.4.4"
+      bun-dir: frontend
 
   scan:
     name: Scan
