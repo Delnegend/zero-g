@@ -89,6 +89,16 @@ const getHeaders = (
   >;
 };
 
+const jsonRequestOptions = <Method extends string>(
+  method: Method,
+  body: unknown,
+  headers: globalThis.Parameters<typeof getHeaders>[number],
+) => ({
+  method,
+  headers: getHeaders({ "Content-Type": "application/json" }, headers),
+  body: JSON.stringify(body),
+});
+
 export const getCurrentUserUrl = () => {
   return `/api/auth/user`;
 };
@@ -190,12 +200,7 @@ export const updateKey = async (
 ): Promise<void> => {
   return request<void>(getUpdateKeyUrl(id), {
     ...options,
-    method: "PATCH",
-    headers: getHeaders(
-      { "Content-Type": "application/json" },
-      options?.headers,
-    ),
-    body: JSON.stringify(updateKeyBody),
+    ...jsonRequestOptions("PATCH", updateKeyBody, options?.headers),
   });
 };
 
@@ -695,12 +700,7 @@ export const saveZenConsole = async (
 ): Promise<void> => {
   return request<void>(getSaveZenConsoleUrl(id, credentialId), {
     ...options,
-    method: "PUT",
-    headers: getHeaders(
-      { "Content-Type": "application/json" },
-      options?.headers,
-    ),
-    body: JSON.stringify(consoleConnection),
+    ...jsonRequestOptions("PUT", consoleConnection, options?.headers),
   });
 };
 
@@ -787,12 +787,7 @@ export const saveOpenrouterManagementKey = async (
 ): Promise<void> => {
   return request<void>(getSaveOpenrouterManagementKeyUrl(id, credentialId), {
     ...options,
-    method: "PUT",
-    headers: getHeaders(
-      { "Content-Type": "application/json" },
-      options?.headers,
-    ),
-    body: JSON.stringify(managementKey),
+    ...jsonRequestOptions("PUT", managementKey, options?.headers),
   });
 };
 
