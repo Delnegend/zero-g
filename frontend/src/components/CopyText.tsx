@@ -58,7 +58,7 @@ export function CopyText({
         className={`relative overflow-hidden rounded px-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 ${fade ? "block w-full" : "w-fit"}`}
       >
         <code
-          className={`select-none ${fade ? "block overflow-hidden [mask-image:linear-gradient(to_right,black_70%,transparent)] whitespace-nowrap" : ""} ${textClassName}`}
+          className={`select-none ${fade ? "block overflow-hidden mask-[linear-gradient(to_right,black_70%,transparent)] whitespace-nowrap" : ""} ${textClassName}`}
         >
           {text}
         </code>
