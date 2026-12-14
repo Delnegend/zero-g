@@ -63,11 +63,18 @@ struct Translator {
     usage: Option<(i64, i64)>,
     /// Whether an assistant role was emitted in a chat chunk.
     role_sent: bool,
+    /// Optional request identity for recording usage even when omitted from the wire stream.
+    identity: Option<crate::provider::common::request_identity::RequestIdentity>,
 }
 
 impl Translator {
     /// Create a fresh response with a unique identifier.
-    fn new(model: String, responses: bool, include_usage: bool) -> Self {
+    fn new(
+        model: String,
+        responses: bool,
+        include_usage: bool,
+        identity: Option<crate::provider::common::request_identity::RequestIdentity>,
+    ) -> Self {
         Self {
             id: format!(
                 "{}{}",
@@ -89,6 +96,7 @@ impl Translator {
             reasoning: None,
             usage: None,
             role_sent: false,
+            identity,
         }
     }
 
@@ -236,7 +244,12 @@ impl Translator {
                     events.push(self.chunk(json!({"tool_calls": [{"index": index, "id": id, "type": "function", "function": {"name": name, "arguments": arguments}}]}), None));
                 }
             }
-            Event::Usage { input, output } => self.usage = Some((input, output)),
+            Event::Usage { input, output } => {
+                self.usage = Some((input, output));
+                if let Some(identity) = &self.identity {
+                    identity.set_usage(Some(input), Some(output));
+                }
+            }
             Event::Done => {}
         }
         events
@@ -325,8 +338,9 @@ pub(crate) async fn respond(
     streaming: bool,
     responses: bool,
     include_usage: bool,
+    identity: Option<crate::provider::common::request_identity::RequestIdentity>,
 ) -> Response {
-    let mut translator = Translator::new(model, responses, include_usage);
+    let mut translator = Translator::new(model, responses, include_usage, identity);
     if streaming {
         let (tx, output) = mpsc::channel::<Result<SseEvent, Infallible>>(32);
         tokio::spawn(async move {
@@ -400,7 +414,7 @@ mod tests {
         ] {
             assert!(tx.send(Ok(event)).await.is_ok());
         }
-        let response = respond(rx, "model".into(), false, false, false).await;
+        let response = respond(rx, "model".into(), false, false, false, None).await;
         assert_eq!(response.status(), StatusCode::OK);
         let Ok(bytes) = to_bytes(response.into_body(), usize::MAX).await else {
             panic!("body")
@@ -434,7 +448,7 @@ mod tests {
         ] {
             assert!(tx.send(Ok(event)).await.is_ok());
         }
-        let response = respond(rx, "model".into(), false, true, false).await;
+        let response = respond(rx, "model".into(), false, true, false, None).await;
         let Ok(bytes) = to_bytes(response.into_body(), usize::MAX).await else {
             panic!("body")
         };
@@ -461,7 +475,7 @@ mod tests {
             .is_ok()
         );
         assert!(tx.send(Ok(Event::Done)).await.is_ok());
-        let response = respond(rx, "model".into(), true, false, false).await;
+        let response = respond(rx, "model".into(), true, false, false, None).await;
         let Ok(bytes) = to_bytes(response.into_body(), usize::MAX).await else {
             panic!("body")
         };
@@ -494,7 +508,7 @@ mod tests {
         ] {
             assert!(tx.send(Ok(event)).await.is_ok());
         }
-        let response = respond(rx, "model".into(), true, false, true).await;
+        let response = respond(rx, "model".into(), true, false, true, None).await;
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let body = String::from_utf8(bytes.to_vec()).unwrap();
         let frames: Vec<_> = body
@@ -541,7 +555,16 @@ mod tests {
                 );
             }
             assert!(tx.send(Ok(Event::Done)).await.is_ok());
-            let response = respond(rx, "model".into(), true, false, include_usage).await;
+            let identity = crate::provider::common::request_identity::RequestIdentity::default();
+            let response = respond(
+                rx,
+                "model".into(),
+                true,
+                false,
+                include_usage,
+                Some(identity.clone()),
+            )
+            .await;
             let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
             let body = String::from_utf8(bytes.to_vec()).unwrap();
             let frames: Vec<_> = body
@@ -557,6 +580,9 @@ mod tests {
             assert_eq!(text.get("usage"), expected);
             assert_eq!(finish.get("usage"), expected);
             assert_eq!(frames[2], "[DONE]");
+            let snapshot = identity.snapshot();
+            assert_eq!(snapshot.input_tokens, has_usage.then_some(3));
+            assert_eq!(snapshot.output_tokens, has_usage.then_some(4));
         }
     }
 
@@ -574,7 +600,7 @@ mod tests {
             .is_ok()
         );
         assert!(tx.send(Ok(Event::Done)).await.is_ok());
-        let response = respond(rx, "model".into(), true, true, true).await;
+        let response = respond(rx, "model".into(), true, true, true, None).await;
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let body = String::from_utf8(bytes.to_vec()).unwrap();
         let frames: Vec<_> = body
@@ -600,7 +626,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(4);
         assert!(tx.send(Ok(Event::Text("partial".into()))).await.is_ok());
         assert!(tx.send(Err("broken".into())).await.is_ok());
-        let response = respond(rx, "model".into(), true, true, false).await;
+        let response = respond(rx, "model".into(), true, true, false, None).await;
         let Ok(bytes) = to_bytes(response.into_body(), usize::MAX).await else {
             panic!("body")
         };
@@ -616,7 +642,7 @@ mod tests {
     async fn incomplete_nonstream_is_an_error() {
         let (tx, rx) = mpsc::channel(1);
         drop(tx);
-        let response = respond(rx, "model".into(), false, false, false).await;
+        let response = respond(rx, "model".into(), false, false, false, None).await;
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
     }
 }

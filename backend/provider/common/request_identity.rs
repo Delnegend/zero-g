@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Default)]
 pub(crate) struct RequestIdentity(Arc<Mutex<IdentitySnapshot>>);
 
-/// Stable IDs and names as they were when the request was served.
+/// Stable IDs, names, and internally observed usage while serving a request.
 #[derive(Clone, Default)]
 pub(crate) struct IdentitySnapshot {
     /// Stable authenticated virtual key ID.
@@ -15,6 +15,10 @@ pub(crate) struct IdentitySnapshot {
     pub(crate) credential_id: Option<String>,
     /// Selected credential name at request time.
     pub(crate) credential_name: Option<String>,
+    /// Upstream-reported input token count when omitted from the wire response.
+    pub(crate) input_tokens: Option<i64>,
+    /// Upstream-reported output token count when omitted from the wire response.
+    pub(crate) output_tokens: Option<i64>,
 }
 
 impl RequestIdentity {
@@ -36,6 +40,20 @@ impl RequestIdentity {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         snapshot.credential_id = Some(id.to_owned());
         snapshot.credential_name = Some(name.to_owned());
+    }
+
+    /// Record upstream-reported token usage directly, even if omitted from the wire response.
+    pub(crate) fn set_usage(&self, input_tokens: Option<i64>, output_tokens: Option<i64>) {
+        let mut snapshot = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if input_tokens.is_some() {
+            snapshot.input_tokens = input_tokens;
+        }
+        if output_tokens.is_some() {
+            snapshot.output_tokens = output_tokens;
+        }
     }
 
     /// Copy the identities observed so far.

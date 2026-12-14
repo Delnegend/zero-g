@@ -184,7 +184,7 @@ async fn complete(
         Ok(response) => return downstream::upstream_failure(response).await,
         Err(error) => return error.into_response(),
     };
-    downstream::respond(response, req, responses).await
+    downstream::respond(response, req, responses, identity).await
 }
 
 /// Lists Go plan models permitted by the virtual key.
@@ -347,7 +347,7 @@ mod tests {
         let response = reqwest::Response::from(axum::http::Response::new(body));
         let (tx, rx) = mpsc::channel(32);
         tokio::spawn(downstream::consume(response, tx));
-        let response = translation::respond(rx, "m".into(), false, false, false).await;
+        let response = translation::respond(rx, "m".into(), false, false, false, None).await;
         assert_eq!(response.status(), StatusCode::OK);
         let value: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
@@ -370,7 +370,7 @@ mod tests {
         let response = reqwest::Response::from(axum::http::Response::new(body));
         let (tx, rx) = mpsc::channel(32);
         tokio::spawn(downstream::consume(response, tx));
-        let response = translation::respond(rx, "m".into(), false, false, false).await;
+        let response = translation::respond(rx, "m".into(), false, false, false, None).await;
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
     }
 }

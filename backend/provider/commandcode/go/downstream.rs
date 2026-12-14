@@ -55,6 +55,7 @@ pub(super) async fn respond(
     response: reqwest::Response,
     req: crate::openai::ChatCompletionRequest,
     responses: bool,
+    identity: Option<crate::provider::common::request_identity::RequestIdentity>,
 ) -> Response {
     let (tx, rx) = mpsc::channel(32);
     tokio::spawn(consume(response, tx));
@@ -66,6 +67,7 @@ pub(super) async fn respond(
         req.stream_options
             .and_then(|options| options.include_usage)
             .unwrap_or(false),
+        identity,
     )
     .await
 }

@@ -218,6 +218,7 @@ async fn complete(
                         .as_ref()
                         .and_then(|options| options.include_usage)
                         .unwrap_or(false),
+                    identity.clone(),
                 )
                 .await;
                 if response.status().is_success() {

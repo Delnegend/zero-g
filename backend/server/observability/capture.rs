@@ -119,9 +119,11 @@ pub(in crate::server) async fn capture(
                     String::new()
                 };
                 let body_usage = usage(&response_body);
+                // Read late: a stream can pick its credential and observe hidden usage mid-stream.
+                let identity = identity.snapshot();
                 let (input_tokens, output_tokens) = (
-                    stream_usage.0.or(body_usage.0),
-                    stream_usage.1.or(body_usage.1),
+                    stream_usage.0.or(body_usage.0).or(identity.input_tokens),
+                    stream_usage.1.or(body_usage.1).or(identity.output_tokens),
                 );
                 let response_failed = stream_failed
                     || (!is_sse
@@ -129,8 +131,6 @@ pub(in crate::server) async fn capture(
                             value.get("object").and_then(Value::as_str) == Some("response")
                                 && value.get("status").and_then(Value::as_str) == Some("failed")
                         }));
-                // Read late: a stream can pick its credential after the headers went out.
-                let identity = identity.snapshot();
                 // An error reply is final even if the client hangs up before its last byte.
                 let status = if status < 400 && (response_failed || transport_failed) {
                     502

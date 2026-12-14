@@ -237,15 +237,22 @@ async fn chat_handler(
     let client = &state.providers.codex_client;
     let req = &req;
     let session = &session.id;
+    let identity_ref = identity.as_ref().map(|Extension(identity)| identity);
     match with_model_pool(
         &state,
         &provider,
-        identity.as_ref().map(|Extension(identity)| identity),
+        identity_ref,
         &req.model,
         |credential_id, creds| async move {
             if req.stream.unwrap_or(false) {
                 client
-                    .stream_chat_for(Some(&credential_id), &creds, req, session)
+                    .stream_chat_for(
+                        Some(&credential_id),
+                        &creds,
+                        req,
+                        session,
+                        identity_ref.cloned(),
+                    )
                     .await
             } else {
                 client

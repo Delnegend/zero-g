@@ -144,9 +144,15 @@ async fn turn_ended_usage_requires_both_reported_counts() {
         .await
         .unwrap();
         tx.send(Ok(Event::Done)).await.unwrap();
-        let response =
-            crate::provider::common::translation::respond(rx, "model".into(), true, false, true)
-                .await;
+        let response = crate::provider::common::translation::respond(
+            rx,
+            "model".into(),
+            true,
+            false,
+            true,
+            None,
+        )
+        .await;
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -282,9 +288,15 @@ async fn mcp_call_is_handed_to_the_client() {
     let events = start(&format!("http://{address}"), "test-token", replay)
         .await
         .unwrap();
-    let response =
-        crate::provider::common::translation::respond(events, "test".into(), false, false, false)
-            .await;
+    let response = crate::provider::common::translation::respond(
+        events,
+        "test".into(),
+        false,
+        false,
+        false,
+        None,
+    )
+    .await;
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();

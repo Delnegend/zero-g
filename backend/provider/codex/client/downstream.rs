@@ -58,6 +58,7 @@ impl CodexClient {
         creds: &Credentials,
         req: &ChatCompletionRequest,
         session_id: &str,
+        identity: Option<crate::provider::common::request_identity::RequestIdentity>,
     ) -> Result<Response, UpstreamError> {
         let payload = build_codex_payload_from_chat(req);
         let upstream = self
@@ -72,7 +73,7 @@ impl CodexClient {
         let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(100);
 
         tokio::spawn(async move {
-            pump_chat_chunks(tx, upstream, model, include_usage).await;
+            pump_chat_chunks(tx, upstream, model, include_usage, identity).await;
         });
 
         Ok(Sse::new(ReceiverStream::new(rx))
@@ -88,7 +89,8 @@ impl CodexClient {
         req: &ChatCompletionRequest,
         session_id: &str,
     ) -> Result<Response, UpstreamError> {
-        self.stream_chat_for(None, creds, req, session_id).await
+        self.stream_chat_for(None, creds, req, session_id, None)
+            .await
     }
 
     /// Collects an upstream stream into a single chat completion.
@@ -513,6 +515,7 @@ async fn pump_chat_chunks(
     upstream: reqwest::Response,
     model: String,
     include_usage: bool,
+    identity: Option<crate::provider::common::request_identity::RequestIdentity>,
 ) {
     let chunk_id = format!("chatcmpl-{}", uuid::Uuid::new_v4().simple());
     let now = SystemTime::now()
@@ -752,7 +755,15 @@ async fn pump_chat_chunks(
                                 return;
                             }
                         }
-                        CodexParsedEvent::Usage(value) => usage = Some(value),
+                        CodexParsedEvent::Usage(value) => {
+                            if let Some(identity) = &identity {
+                                identity.set_usage(
+                                    Some(i64::from(value.prompt_tokens)),
+                                    Some(i64::from(value.completion_tokens)),
+                                );
+                            }
+                            usage = Some(value);
+                        }
                     }
                 }
                 if let Some(message) = decode_error {
