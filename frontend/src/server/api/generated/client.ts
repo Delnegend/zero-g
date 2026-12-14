@@ -191,7 +191,7 @@ export const getUpdateKeyUrl = (id: string) => {
 };
 
 /**
- * @summary Changes configuration or expiration of a non-revoked key.
+ * @summary Changes configuration, expiration, or token limit of a non-revoked key.
  */
 export const updateKey = async (
   id: string,
@@ -201,6 +201,23 @@ export const updateKey = async (
   return request<void>(getUpdateKeyUrl(id), {
     ...options,
     ...jsonRequestOptions("PATCH", updateKeyBody, options?.headers),
+  });
+};
+
+export const getResetKeyUsageUrl = (id: string) => {
+  return `/api/keys/${encodeURIComponent(String(id))}/reset-usage`;
+};
+
+/**
+ * @summary Resets a non-revoked virtual key's token usage counter and restarts its window.
+ */
+export const resetKeyUsage = async (
+  id: string,
+  options?: Parameters<typeof request>[1],
+): Promise<void> => {
+  return request<void>(getResetKeyUsageUrl(id), {
+    ...options,
+    method: "POST",
   });
 };
 

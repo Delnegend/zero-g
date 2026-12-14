@@ -21,6 +21,10 @@ test("create restricted keys, edit expiration, and retain revoked metadata", asy
     created_at: number;
     expires_at: number | null;
     revoked_at: number | null;
+    token_limit: number | null;
+    token_limit_window: "hourly" | "daily" | "weekly" | "monthly" | null;
+    tokens_used: number;
+    tokens_reset_at: number | null;
   }> = [];
   const card = (id: string) => ({
     model: { id },
@@ -82,7 +86,16 @@ test("create restricted keys, edit expiration, and retain revoked metadata", asy
     if (path === "/api/keys" && method === "POST") {
       const body = JSON.parse(String(options?.body));
       creates++;
-      const key = { id: "key-1", ...body, created_at: 1, revoked_at: null };
+      const key = {
+        id: "key-1",
+        ...body,
+        created_at: 1,
+        revoked_at: null,
+        token_limit: body.token_limit ?? null,
+        token_limit_window: body.token_limit_window ?? null,
+        tokens_used: 0,
+        tokens_reset_at: null,
+      };
       keys = [key];
       return Response.json({ ...key, key: "secret-once" });
     }

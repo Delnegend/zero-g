@@ -236,7 +236,7 @@
     "/api/keys/{id}": {
       "patch": {
         "tags": [],
-        "summary": "Changes configuration or expiration of a non-revoked key.",
+        "summary": "Changes configuration, expiration, or token limit of a non-revoked key.",
         "operationId": "updateKey",
         "parameters": [
           {
@@ -265,6 +265,38 @@
           },
           "400": {
             "description": "Invalid key configuration or past expiration"
+          },
+          "404": {
+            "description": "Key not found"
+          },
+          "409": {
+            "description": "Key is revoked"
+          },
+          "500": {
+            "description": "Settings store error"
+          }
+        }
+      }
+    },
+    "/api/keys/{id}/reset-usage": {
+      "post": {
+        "tags": [],
+        "summary": "Resets a non-revoked virtual key's token usage counter and restarts its window.",
+        "operationId": "resetKeyUsage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Virtual key ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Key token usage reset"
           },
           "404": {
             "description": "Key not found"
@@ -2946,6 +2978,22 @@
               "type": "string"
             },
             "description": "Allowed provider IDs; empty permits every provider."
+          },
+          "token_limit": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Optional maximum total tokens (`input + output`) allowed per window."
+          },
+          "token_limit_window": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TokenLimitWindow",
+                "description": "Optional recurring reset window preset; null means a lifetime limit."
+              }
+            ]
           }
         }
       },
@@ -2988,6 +3036,10 @@
           "created_at",
           "expires_at",
           "revoked_at",
+          "token_limit",
+          "token_limit_window",
+          "tokens_used",
+          "tokens_reset_at",
           "key"
         ],
         "properties": {
@@ -3031,6 +3083,32 @@
             "type": ["integer", "null"],
             "format": "int64",
             "description": "Revocation time in Unix seconds, initially null."
+          },
+          "token_limit": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Maximum total tokens allowed per window, if limited."
+          },
+          "token_limit_window": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TokenLimitWindow",
+                "description": "Recurring reset window preset, or null for a lifetime cap."
+              }
+            ]
+          },
+          "tokens_reset_at": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Next automatic window reset time in Unix seconds, if recurring."
+          },
+          "tokens_used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total tokens consumed in the active window (initially `0`)."
           }
         }
       },
@@ -3371,7 +3449,11 @@
           "models",
           "created_at",
           "expires_at",
-          "revoked_at"
+          "revoked_at",
+          "token_limit",
+          "token_limit_window",
+          "tokens_used",
+          "tokens_reset_at"
         ],
         "properties": {
           "created_at": {
@@ -3410,6 +3492,32 @@
             "type": ["integer", "null"],
             "format": "int64",
             "description": "Revocation time in Unix seconds, if revoked."
+          },
+          "token_limit": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Maximum total tokens allowed per window, if limited."
+          },
+          "token_limit_window": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TokenLimitWindow",
+                "description": "Recurring reset window preset, or null for a lifetime cap."
+              }
+            ]
+          },
+          "tokens_reset_at": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Next automatic window reset time in Unix seconds, if recurring."
+          },
+          "tokens_used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total tokens consumed in the active window."
           }
         }
       },
@@ -4200,6 +4308,11 @@
           }
         }
       },
+      "TokenLimitWindow": {
+        "type": "string",
+        "description": "Recurring reset window presets for virtual key token limits.",
+        "enum": ["hourly", "daily", "weekly", "monthly"]
+      },
       "UpdateKey": {
         "type": "object",
         "description": "Replacement configuration for a virtual key.",
@@ -4227,6 +4340,22 @@
               "type": "string"
             },
             "description": "List of provider IDs permitted for this key."
+          },
+          "token_limit": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Maximum total tokens allowed per window, or null to clear the limit."
+          },
+          "token_limit_window": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TokenLimitWindow",
+                "description": "Recurring reset window preset, or null for a lifetime limit."
+              }
+            ]
           }
         }
       },

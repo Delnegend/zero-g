@@ -79,6 +79,11 @@ function setup(operation: "create" | "revoke" | "expiration") {
             created_at: 1,
             expires_at: 4102444800 as number | null,
             revoked_at: null as number | null,
+            token_limit: null as number | null,
+            token_limit_window: null as
+              "hourly" | "daily" | "weekly" | "monthly" | null,
+            tokens_used: 0,
+            tokens_reset_at: null as number | null,
           },
         ];
   globalThis.fetch = (async (url, options) => {
@@ -104,6 +109,10 @@ function setup(operation: "create" | "revoke" | "expiration") {
         created_at: 1,
         expires_at: null,
         revoked_at: null,
+        token_limit: null,
+        token_limit_window: null,
+        tokens_used: 0,
+        tokens_reset_at: null,
       };
       keys = [key];
       failRefresh = true;
@@ -265,3 +274,121 @@ for (const operation of ["revoke", "expiration"] as const) {
     assert.equal(state.mutations(), 1);
   });
 }
+
+test("creating a key with a token limit and resetting usage updates the key list", async () => {
+  let resetCalls = 0;
+  let createPayload: Record<string, unknown> | null = null;
+  let keys: Array<{
+    id: string;
+    name: string;
+    providers: string[];
+    models: string[];
+    created_at: number;
+    expires_at: number | null;
+    revoked_at: number | null;
+    token_limit: number | null;
+    token_limit_window: "hourly" | "daily" | "weekly" | "monthly" | null;
+    tokens_used: number;
+    tokens_reset_at: number | null;
+  }> = [
+    {
+      id: "key-1",
+      name: "Capped key",
+      providers: [],
+      models: [],
+      created_at: 1,
+      expires_at: null,
+      revoked_at: null,
+      token_limit: 1000,
+      token_limit_window: "daily",
+      tokens_used: 1000,
+      tokens_reset_at: Math.floor(Date.now() / 1000) + 3600,
+    },
+  ];
+  globalThis.fetch = (async (url, options) => {
+    const path = String(url);
+    const method = options?.method ?? "GET";
+    if (path === "/api/providers") return Response.json({ providers: [] });
+    if (path === "/api/model-catalog")
+      return Response.json({ providers: [], datasheets_error: null });
+    if (path === "/api/keys" && method === "GET") {
+      return Response.json({ keys });
+    }
+    if (path === "/api/keys" && method === "POST") {
+      createPayload = JSON.parse(String(options?.body));
+      const created = {
+        id: "key-2",
+        name: String(createPayload?.name ?? ""),
+        providers: [],
+        models: [],
+        created_at: 2,
+        expires_at: null,
+        revoked_at: null,
+        token_limit: (createPayload?.token_limit as number | null) ?? null,
+        token_limit_window:
+          (createPayload?.token_limit_window as
+            "hourly" | "daily" | "weekly" | "monthly" | null) ?? null,
+        tokens_used: 0,
+        tokens_reset_at: null,
+      };
+      keys = [created, ...keys];
+      return Response.json({ ...created, key: "zg-capped-secret" });
+    }
+    if (path === "/api/keys/key-1/reset-usage" && method === "POST") {
+      resetCalls++;
+      keys = keys.map((key) =>
+        key.id === "key-1" ? { ...key, tokens_used: 0 } : key,
+      );
+      return new Response(null, { status: 204 });
+    }
+    throw new Error(`Unexpected request: ${method} ${path}`);
+  }) as typeof fetch;
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <KeysPage />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+
+  const user = userEvent.setup({ document });
+  await screen.findByText(/1,000 \/ 1,000 tokens \(limit reached\)/);
+  await user.click(
+    screen.getByRole("button", { name: "Reset usage for Capped key" }),
+  );
+  const resetDialog = await screen.findByRole("dialog");
+  await user.click(
+    within(resetDialog).getByRole("button", { name: "Reset usage" }),
+  );
+  await screen.findByText("Token usage reset.");
+  await screen.findByText(/0 \/ 1,000 tokens/);
+  assert.equal(resetCalls, 1);
+
+  await user.click(screen.getByRole("button", { name: "Create key" }));
+  const createDialog = await screen.findByRole("dialog");
+  const submit = within(createDialog).getByRole("button", {
+    name: "Create key",
+  });
+  await waitFor(() =>
+    assert.equal((submit as HTMLButtonElement).disabled, false),
+  );
+  await user.type(within(createDialog).getByLabelText("Name"), "Limited key");
+  await user.type(
+    within(createDialog).getByLabelText("Token limit (optional)"),
+    "50000",
+  );
+  await user.click(submit);
+  await screen.findByText("zg-capped-secret");
+  assert.deepEqual(createPayload, {
+    name: "Limited key",
+    providers: [],
+    models: [],
+    expires_at: null,
+    token_limit: 50000,
+    token_limit_window: null,
+  });
+});

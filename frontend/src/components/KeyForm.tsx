@@ -8,15 +8,63 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { Progress } from "@/components/ui/progress";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { formatDate, formatDateYMD, formatCountdown } from "@/lib/date";
+import type { TokenLimitWindow } from "@/server/api/keys";
 import { useForm } from "@tanstack/react-form";
 import { CalendarDays, Clock } from "lucide-react";
 import { useEffect, useState } from "react";
+
+const TOKEN_FORMAT = new Intl.NumberFormat();
+
+const WINDOW_ITEMS: Array<{ value: string; label: string }> = [
+  { value: "__never__", label: "Never (lifetime)" },
+  { value: "hourly", label: "Hourly" },
+  { value: "daily", label: "Daily" },
+  { value: "weekly", label: "Weekly" },
+  { value: "monthly", label: "Monthly (30 days)" },
+];
+
+const WINDOW_LABELS: Record<TokenLimitWindow, string> = {
+  hourly: "Hourly",
+  daily: "Daily",
+  weekly: "Weekly",
+  monthly: "Monthly",
+};
+
+export type KeyFormValues = {
+  name: string;
+  providers: string[];
+  models: string[];
+  expiresAt: string;
+  tokenLimit: string;
+  tokenLimitWindow: TokenLimitWindow | null;
+};
+
+export function parseTokenLimit(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error("Token limit must be a positive whole number.");
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new Error("Token limit must be a positive whole number.");
+  }
+  return parsed;
+}
 
 export function localDateTime(seconds: number | null | undefined) {
   if (seconds == null) return "";
@@ -61,6 +109,68 @@ export function ExpirationStatus({
       </TooltipTrigger>
       <TooltipContent>{date.toLocaleString()}</TooltipContent>
     </Tooltip>
+  );
+}
+
+export function TokenLimitStatus({
+  tokenLimit,
+  tokenLimitWindow,
+  tokensUsed,
+  tokensResetAt,
+}: {
+  tokenLimit: number | null | undefined;
+  tokenLimitWindow: TokenLimitWindow | null | undefined;
+  tokensUsed: number;
+  tokensResetAt: number | null | undefined;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (tokensResetAt == null) return;
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [tokensResetAt]);
+  if (tokenLimit == null) return null;
+  const resetDate =
+    tokensResetAt == null ? null : new Date(tokensResetAt * 1000);
+  const resetMinutes =
+    resetDate == null ? null : Math.ceil((resetDate.getTime() - now) / 60_000);
+  const rolledOver = resetMinutes != null && resetMinutes <= 0;
+  const effectiveUsed = rolledOver ? 0 : Math.max(0, tokensUsed);
+  const exceeded = effectiveUsed >= tokenLimit;
+  const percent = Math.min(100, (effectiveUsed / tokenLimit) * 100);
+  const windowLabel = tokenLimitWindow
+    ? WINDOW_LABELS[tokenLimitWindow]
+    : "Lifetime";
+
+  return (
+    <div className="mt-2 max-w-md space-y-1.5 text-sm">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground tabular-nums">
+        <span className={exceeded ? "font-medium text-destructive" : undefined}>
+          {TOKEN_FORMAT.format(effectiveUsed)} /{" "}
+          {TOKEN_FORMAT.format(tokenLimit)} tokens
+          {exceeded ? " (limit reached)" : ""}
+        </span>
+        <span>· {windowLabel}</span>
+        {resetDate && resetMinutes != null && (
+          <>
+            <span>·</span>
+            <Tooltip>
+              <TooltipTrigger className="text-left whitespace-nowrap text-muted-foreground underline decoration-dotted underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2">
+                {resetMinutes > 0
+                  ? `Resets in ${formatCountdown(resetMinutes)}`
+                  : "Reset due"}
+              </TooltipTrigger>
+              <TooltipContent>{resetDate.toLocaleString()}</TooltipContent>
+            </Tooltip>
+          </>
+        )}
+      </div>
+      <Progress
+        value={percent}
+        aria-label="Token limit usage"
+        className="gap-0"
+      />
+    </div>
   );
 }
 
@@ -165,12 +275,7 @@ export function KeyForm({
   onCancel,
   onSubmit,
 }: {
-  defaultValues: {
-    name: string;
-    providers: string[];
-    models: string[];
-    expiresAt: string;
-  };
+  defaultValues: KeyFormValues;
   submitLabel: string;
   busy: boolean;
   optionsUnavailable: boolean;
@@ -181,12 +286,7 @@ export function KeyForm({
     models: Array<{ model: { id: string } }>;
   }>;
   onCancel: () => void;
-  onSubmit: (value: {
-    name: string;
-    providers: string[];
-    models: string[];
-    expiresAt: string;
-  }) => void;
+  onSubmit: (value: KeyFormValues) => void;
 }) {
   const form = useForm({
     defaultValues,
@@ -296,6 +396,75 @@ export function KeyForm({
           />
         )}
       </form.Field>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <form.Field name="tokenLimit">
+          {(field) => (
+            <Label className="block text-sm font-medium">
+              Token limit (optional)
+              <Input
+                className="mt-1 tabular-nums"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                step={1}
+                placeholder="Unlimited"
+                disabled={busy}
+                value={field.state.value}
+                onBlur={field.handleBlur}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  field.handleChange(next);
+                  if (!next.trim()) {
+                    form.setFieldValue("tokenLimitWindow", null);
+                  }
+                }}
+              />
+            </Label>
+          )}
+        </form.Field>
+        <form.Subscribe selector={(state) => state.values.tokenLimit.trim()}>
+          {(trimmedLimit) => (
+            <div className="grid gap-1">
+              <Label
+                htmlFor="key-token-limit-window"
+                className="text-sm font-medium"
+              >
+                Reset window
+              </Label>
+              <form.Field name="tokenLimitWindow">
+                {(field) => (
+                  <Select
+                    items={WINDOW_ITEMS}
+                    value={field.state.value ?? "__never__"}
+                    disabled={busy || !trimmedLimit}
+                    onValueChange={(value) =>
+                      field.handleChange(
+                        !value || value === "__never__"
+                          ? null
+                          : (value as TokenLimitWindow),
+                      )
+                    }
+                  >
+                    <SelectTrigger
+                      id="key-token-limit-window"
+                      className="w-full"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {WINDOW_ITEMS.map(({ value, label }) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </form.Field>
+            </div>
+          )}
+        </form.Subscribe>
+      </div>
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"

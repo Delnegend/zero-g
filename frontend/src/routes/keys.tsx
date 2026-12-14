@@ -3,7 +3,10 @@ import {
   expiration,
   ExpirationStatus,
   KeyForm,
+  type KeyFormValues,
   localDateTime,
+  parseTokenLimit,
+  TokenLimitStatus,
 } from "@/components/KeyForm";
 import { RowsSkeleton } from "@/components/Loading";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -23,7 +26,9 @@ import { message } from "@/server/api/client";
 import {
   createKey,
   keysOptions,
+  resetKeyUsage,
   revokeKey as revokeKeyRequest,
+  type TokenLimitWindow,
   unrevokeKey as unrevokeKeyRequest,
   updateKey,
   type VirtualKey,
@@ -32,7 +37,7 @@ import { modelCatalogQueryOptions } from "@/server/api/models";
 import { providersOptions } from "@/server/api/providers";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { Ban, Pencil } from "lucide-react";
+import { Ban, Pencil, RotateCcw } from "lucide-react";
 import { useState } from "react";
 
 export const Route = createFileRoute("/keys")({
@@ -48,6 +53,7 @@ export function KeysPage() {
   const createMutation = useMutation({ gcTime: 0, mutationFn: createKey });
   const revokeMutation = useMutation({ mutationFn: revokeKeyRequest });
   const unrevokeMutation = useMutation({ mutationFn: unrevokeKeyRequest });
+  const resetUsageMutation = useMutation({ mutationFn: resetKeyUsage });
   const updateMutation = useMutation({
     mutationFn: ({
       id,
@@ -55,13 +61,25 @@ export function KeysPage() {
       providers,
       models,
       expires_at,
+      token_limit,
+      token_limit_window,
     }: {
       id: string;
       name?: string;
       providers?: string[];
       models?: string[];
       expires_at?: number | null;
-    }) => updateKey(id, { name, providers, models, expires_at }),
+      token_limit?: number | null;
+      token_limit_window?: TokenLimitWindow | null;
+    }) =>
+      updateKey(id, {
+        name,
+        providers,
+        models,
+        expires_at,
+        token_limit,
+        token_limit_window,
+      }),
   });
   const [newKey, setNewKey] = useState("");
   const [error, setError] = useState("");
@@ -70,6 +88,7 @@ export function KeysPage() {
   const [busy, setBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [revokeKey, setRevokeKey] = useState<VirtualKey | null>(null);
+  const [resetKey, setResetKey] = useState<VirtualKey | null>(null);
   const [editKey, setEditKey] = useState<VirtualKey | null>(null);
   const [showRevoked, setShowRevoked] = useState(false);
   const refreshError =
@@ -90,22 +109,20 @@ export function KeysPage() {
   async function refreshKeys() {
     await queryClient.invalidateQueries({ queryKey: keysOptions().queryKey });
   }
-  async function create(value: {
-    name: string;
-    providers: string[];
-    models: string[];
-    expiresAt: string;
-  }) {
+  async function create(value: KeyFormValues) {
     setBusy(true);
     setError("");
     setSuccess("");
     setNewKey("");
     try {
+      const tokenLimit = parseTokenLimit(value.tokenLimit);
       const result = await createMutation.mutateAsync({
         name: value.name,
         providers: value.providers,
         models: value.models,
         expires_at: expiration(value.expiresAt),
+        token_limit: tokenLimit,
+        token_limit_window: tokenLimit == null ? null : value.tokenLimitWindow,
       });
       setNewKey(result.key);
       setSuccess("Key created successfully.");
@@ -161,25 +178,36 @@ export function KeysPage() {
       setBusy(false);
     }
   }
-  async function saveKey(
-    key: VirtualKey,
-    value: {
-      name: string;
-      providers: string[];
-      models: string[];
-      expiresAt: string;
-    },
-  ) {
+  async function resetUsage(key: VirtualKey) {
     setBusy(true);
     setError("");
     setSuccess("");
     try {
+      await resetUsageMutation.mutateAsync(key.id);
+      setResetKey(null);
+      setSuccess("Token usage reset.");
+      setMutationSuccess(true);
+      await refreshKeys();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function saveKey(key: VirtualKey, value: KeyFormValues) {
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const tokenLimit = parseTokenLimit(value.tokenLimit);
       await updateMutation.mutateAsync({
         id: key.id,
         name: value.name,
         providers: value.providers,
         models: value.models,
         expires_at: expiration(value.expiresAt),
+        token_limit: tokenLimit,
+        token_limit_window: tokenLimit == null ? null : value.tokenLimitWindow,
       });
       setEditKey(null);
       setSuccess("Key updated successfully.");
@@ -318,6 +346,8 @@ export function KeysPage() {
                 providers: [],
                 models: [],
                 expiresAt: "",
+                tokenLimit: "",
+                tokenLimitWindow: null,
               }}
               submitLabel="Create key"
               busy={busy}
@@ -377,8 +407,29 @@ export function KeysPage() {
                       <ExpirationStatus expiresAt={key.expires_at} />
                     )}
                   </div>
+                  <TokenLimitStatus
+                    tokenLimit={key.token_limit}
+                    tokenLimitWindow={key.token_limit_window}
+                    tokensUsed={key.tokens_used}
+                    tokensResetAt={key.tokens_reset_at}
+                  />
                 </div>
                 <div className="flex shrink-0 gap-2">
+                  {key.token_limit != null && (
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      disabled={busy || key.revoked_at != null}
+                      tooltip="Reset token usage"
+                      aria-label={`Reset usage for ${key.name}`}
+                      onClick={() => {
+                        setError("");
+                        setResetKey(key);
+                      }}
+                    >
+                      <RotateCcw />
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="icon"
@@ -425,7 +476,8 @@ export function KeysPage() {
             <DialogHeader>
               <DialogTitle>Edit key</DialogTitle>
               <DialogDescription>
-                Update permissions and expiration for “{editKey.name}”.
+                Update permissions, expiration, and token limit for “
+                {editKey.name}”.
               </DialogDescription>
             </DialogHeader>
             {error && (
@@ -440,6 +492,11 @@ export function KeysPage() {
                 providers: editKey.providers,
                 models: editKey.models,
                 expiresAt: localDateTime(editKey.expires_at),
+                tokenLimit:
+                  editKey.token_limit == null
+                    ? ""
+                    : String(editKey.token_limit),
+                tokenLimitWindow: editKey.token_limit_window ?? null,
               }}
               submitLabel="Save key"
               busy={busy}
@@ -452,6 +509,46 @@ export function KeysPage() {
           </DialogContent>
         </Dialog>
       )}
+      <Dialog
+        open={resetKey !== null}
+        onOpenChange={(open) => {
+          if (!open && !busy) setResetKey(null);
+        }}
+      >
+        <DialogContent showCloseButton={!busy}>
+          <DialogHeader>
+            <DialogTitle>Reset token usage?</DialogTitle>
+            <DialogDescription>
+              Reset token usage for “{resetKey?.name}” to 0?
+              {resetKey?.token_limit_window
+                ? " This also restarts its recurring reset window."
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => setResetKey(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                if (resetKey) void resetUsage(resetKey);
+              }}
+            >
+              Reset usage
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={revokeKey !== null}
         onOpenChange={(open) => {

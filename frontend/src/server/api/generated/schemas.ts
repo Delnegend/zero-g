@@ -530,6 +530,13 @@ export const ConsoleConnection = zod
 export type ConsoleConnection = zod.input<typeof ConsoleConnection>;
 export type ConsoleConnectionOutput = zod.output<typeof ConsoleConnection>;
 
+export const TokenLimitWindow = zod
+  .enum(["hourly", "daily", "weekly", "monthly"])
+  .describe("Recurring reset window presets for virtual key token limits.");
+
+export type TokenLimitWindow = zod.input<typeof TokenLimitWindow>;
+export type TokenLimitWindowOutput = zod.output<typeof TokenLimitWindow>;
+
 export const CreateKey = zod
   .object({
     expires_at: zod
@@ -545,6 +552,22 @@ export const CreateKey = zod
       .array(zod.string())
       .optional()
       .describe("Allowed provider IDs; empty permits every provider."),
+    token_limit: zod
+      .int()
+      .nullish()
+      .describe(
+        "Optional maximum total tokens (`input + output`) allowed per window.",
+      ),
+    token_limit_window: zod
+      .union([
+        zod.null(),
+        zod
+          .enum(["hourly", "daily", "weekly", "monthly"])
+          .describe(
+            "Optional recurring reset window preset; null means a lifetime limit.",
+          ),
+      ])
+      .optional(),
   })
   .describe(
     "Request to create a named virtual key with optional restrictions.",
@@ -596,6 +619,25 @@ export const CreatedKey = zod
       .int()
       .nullable()
       .describe("Revocation time in Unix seconds, initially null."),
+    token_limit: zod
+      .int()
+      .nullable()
+      .describe("Maximum total tokens allowed per window, if limited."),
+    token_limit_window: zod.union([
+      zod.null(),
+      zod
+        .enum(["hourly", "daily", "weekly", "monthly"])
+        .describe("Recurring reset window preset, or null for a lifetime cap."),
+    ]),
+    tokens_reset_at: zod
+      .int()
+      .nullable()
+      .describe(
+        "Next automatic window reset time in Unix seconds, if recurring.",
+      ),
+    tokens_used: zod
+      .int()
+      .describe("Total tokens consumed in the active window (initially `0`)."),
   })
   .describe("Newly created key including its one-time token.");
 
@@ -1305,6 +1347,25 @@ export const KeyInfo = zod
       .int()
       .nullable()
       .describe("Revocation time in Unix seconds, if revoked."),
+    token_limit: zod
+      .int()
+      .nullable()
+      .describe("Maximum total tokens allowed per window, if limited."),
+    token_limit_window: zod.union([
+      zod.null(),
+      zod
+        .enum(["hourly", "daily", "weekly", "monthly"])
+        .describe("Recurring reset window preset, or null for a lifetime cap."),
+    ]),
+    tokens_reset_at: zod
+      .int()
+      .nullable()
+      .describe(
+        "Next automatic window reset time in Unix seconds, if recurring.",
+      ),
+    tokens_used: zod
+      .int()
+      .describe("Total tokens consumed in the active window."),
   })
   .describe("Public metadata for a virtual key, excluding its secret token.");
 
@@ -1336,6 +1397,27 @@ export const KeyList = zod
               .int()
               .nullable()
               .describe("Revocation time in Unix seconds, if revoked."),
+            token_limit: zod
+              .int()
+              .nullable()
+              .describe("Maximum total tokens allowed per window, if limited."),
+            token_limit_window: zod.union([
+              zod.null(),
+              zod
+                .enum(["hourly", "daily", "weekly", "monthly"])
+                .describe(
+                  "Recurring reset window preset, or null for a lifetime cap.",
+                ),
+            ]),
+            tokens_reset_at: zod
+              .int()
+              .nullable()
+              .describe(
+                "Next automatic window reset time in Unix seconds, if recurring.",
+              ),
+            tokens_used: zod
+              .int()
+              .describe("Total tokens consumed in the active window."),
           })
           .describe(
             "Public metadata for a virtual key, excluding its secret token.",
@@ -2153,6 +2235,22 @@ export const UpdateKey = zod
       .array(zod.string())
       .nullish()
       .describe("List of provider IDs permitted for this key."),
+    token_limit: zod
+      .int()
+      .nullish()
+      .describe(
+        "Maximum total tokens allowed per window, or null to clear the limit.",
+      ),
+    token_limit_window: zod
+      .union([
+        zod.null(),
+        zod
+          .enum(["hourly", "daily", "weekly", "monthly"])
+          .describe(
+            "Recurring reset window preset, or null for a lifetime limit.",
+          ),
+      ])
+      .optional(),
   })
   .describe("Replacement configuration for a virtual key.");
 
@@ -2248,6 +2346,22 @@ export const CreateKeyBody = zod
       .array(zod.string())
       .optional()
       .describe("Allowed provider IDs; empty permits every provider."),
+    token_limit: zod
+      .int()
+      .nullish()
+      .describe(
+        "Optional maximum total tokens (`input + output`) allowed per window.",
+      ),
+    token_limit_window: zod
+      .union([
+        zod.null(),
+        zod
+          .enum(["hourly", "daily", "weekly", "monthly"])
+          .describe(
+            "Optional recurring reset window preset; null means a lifetime limit.",
+          ),
+      ])
+      .optional(),
   })
   .describe(
     "Request to create a named virtual key with optional restrictions.",
@@ -2277,6 +2391,22 @@ export const UpdateKeyBody = zod
       .array(zod.string())
       .nullish()
       .describe("List of provider IDs permitted for this key."),
+    token_limit: zod
+      .int()
+      .nullish()
+      .describe(
+        "Maximum total tokens allowed per window, or null to clear the limit.",
+      ),
+    token_limit_window: zod
+      .union([
+        zod.null(),
+        zod
+          .enum(["hourly", "daily", "weekly", "monthly"])
+          .describe(
+            "Recurring reset window preset, or null for a lifetime limit.",
+          ),
+      ])
+      .optional(),
   })
   .describe("Replacement configuration for a virtual key.");
 
