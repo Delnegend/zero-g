@@ -226,6 +226,7 @@ function CarouselNext({
 }
 
 export {
+  type CarouselProps,
   Carousel,
   CarouselContent,
   CarouselItem,

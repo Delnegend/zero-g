@@ -2,6 +2,7 @@
   "$schema": "./node_modules/knip/schema.json",
   "entry": ["src/redoc.tsx", "src/**/*.test.{ts,tsx}"],
   "ignoreIssues": {
+    "src/components/ui/**": ["exports", "types"],
     "src/server/api/generated/**": ["exports", "types"]
   },
   "ignoreDependencies": ["oxlint"]
