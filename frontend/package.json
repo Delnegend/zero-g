@@ -33,7 +33,7 @@
     "knip": "^6.53.0",
     "orval": "^8.52.0",
     "oxc-transform-react": "^0.152.0",
-    "oxlint": "^1.96.0",
+    "oxlint": "^1.97.0",
     "oxlint-tailwindcss": "^1.17.3",
     "redoc": "2.5.1",
     "tailwindcss": "^4.3.5",
