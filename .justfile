@@ -18,6 +18,7 @@ lint:
     # Warnings fail the gate, matching the Tailwind CSS editor diagnostics.
     cd frontend && bun run oxlint --deny-warnings src
     frontend/node_modules/.bin/oxlint --deny-warnings -c frontend/.oxlintrc.json scripts
+    cd frontend && bun run knip
     cargo fmt --all
     bun fmt --no-script frontend scripts README.md docs
 
