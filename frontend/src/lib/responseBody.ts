@@ -1,13 +1,13 @@
-export type ResponseStatus = "complete" | "incomplete" | "failed" | "unknown";
+type ResponseStatus = "complete" | "incomplete" | "failed" | "unknown";
 
-export interface ResponseToolCall {
+interface ResponseToolCall {
   index: number;
   id: string | null;
   name: string;
   arguments: string;
 }
 
-export interface ResponseChoice {
+interface ResponseChoice {
   index: number;
   id: string | null;
   text: string;

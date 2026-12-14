@@ -68,7 +68,7 @@ function RoutedLlmLogsPage() {
   );
 }
 
-export function LlmLogsPage({
+function LlmLogsPage({
   filters,
   onFiltersChange,
   paging,

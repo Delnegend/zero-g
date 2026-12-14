@@ -4,7 +4,7 @@ import type { CatalogModel, CatalogProvider } from "./generated/schemas";
 
 export type { CatalogModel };
 export type Provider = CatalogProvider;
-export function getModelCatalog(signal: AbortSignal) {
+function getModelCatalog(signal: AbortSignal) {
   return api.getModelCatalog({ signal });
 }
 

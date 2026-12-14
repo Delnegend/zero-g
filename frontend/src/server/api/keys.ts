@@ -10,7 +10,7 @@ import type {
 export type VirtualKey = KeyInfo;
 export type { TokenLimitWindow };
 
-export function getKeys(signal?: AbortSignal) {
+function getKeys(signal?: AbortSignal) {
   return api.listKeys({ signal });
 }
 

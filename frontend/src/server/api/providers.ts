@@ -7,7 +7,6 @@ import type {
   CredentialInput,
   Provider as ProviderContract,
   ProviderKindsResponse,
-  QuotaSnapshot,
   QuotaWindow as QuotaWindowContract,
   ResetCredit as ResetCreditContract,
   UpdateProvider,
@@ -17,7 +16,6 @@ export type ProviderKind = ProviderKindsResponse["kinds"][number];
 export type Provider = ProviderContract;
 export type ProviderCredential = Credential;
 export type QuotaWindow = QuotaWindowContract;
-export type CredentialUsage = QuotaSnapshot;
 export type ResetCredit = ResetCreditContract;
 export type DeviceFlow = CodexStartResponse;
 export type CredentialUpdate = CredentialInput;
@@ -104,7 +102,7 @@ export function startCodexSignIn(providerId: string, credentialId: string) {
   return api.startCodexLogin(providerId, credentialId);
 }
 
-export function getCredentialUsage(
+function getCredentialUsage(
   providerId: string,
   credentialId: string,
   signal?: AbortSignal,
@@ -139,15 +137,15 @@ export function deleteOpenrouterManagementKey(
   return api.deleteOpenrouterManagementKey(providerId, credentialId);
 }
 
-export function getCredentials(providerId: string, signal?: AbortSignal) {
+function getCredentials(providerId: string, signal?: AbortSignal) {
   return api.listCredentials(providerId, { signal });
 }
 
-export function getProviderKinds(signal?: AbortSignal) {
+function getProviderKinds(signal?: AbortSignal) {
   return api.listProviderKinds({ signal });
 }
 
-export function getProviders(signal?: AbortSignal) {
+function getProviders(signal?: AbortSignal) {
   return api.listProviders({ signal });
 }
 

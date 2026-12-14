@@ -1,8 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import * as api from "./generated/client";
-import type { SettingsResponse, UpdateSettings } from "./generated/schemas";
+import type { UpdateSettings } from "./generated/schemas";
 
-export type Settings = SettingsResponse;
 export type SettingsUpdate = UpdateSettings;
 
 export function getSettings(signal: AbortSignal) {

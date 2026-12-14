@@ -63,15 +63,9 @@ Object.defineProperty(window, "cancelAnimationFrame", {
 });
 
 // These modules capture the browser document at import time, so load them after JSDOM setup.
-export const {
-  act,
-  fireEvent,
-  render,
-  within,
-  cleanup,
-  waitFor,
-  getQueriesForElement,
-} = await import("@testing-library/react");
+const testingLibrary = await import("@testing-library/react");
+const { render, cleanup, getQueriesForElement } = testingLibrary;
+export const { act, fireEvent, within, waitFor } = testingLibrary;
 export const screen = getQueriesForElement(document.body);
 export const userEvent = (await import("@testing-library/user-event")).default;
 export const { SettingsPage } = await import("./routes/settings");
@@ -87,7 +81,7 @@ export const { ProviderForm } =
   await import("./components/providers/ProviderForm");
 export const { ModelCatalogPage } = await import("./routes/models/catalog");
 export const { TooltipProvider } = await import("./components/ui/tooltip");
-export const originalFetch = globalThis.fetch;
+const originalFetch = globalThis.fetch;
 
 afterEach(() => {
   cleanup();

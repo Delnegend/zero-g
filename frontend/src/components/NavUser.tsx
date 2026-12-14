@@ -21,7 +21,7 @@ import {
 } from "@/server/api/generated/client";
 import type { DashboardUser } from "@/server/api/generated/schemas";
 
-export type OidcUser = Partial<DashboardUser> & {
+type OidcUser = Partial<DashboardUser> & {
   displayName?: string | null;
   picture?: string | null;
 };
