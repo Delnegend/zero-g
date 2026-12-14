@@ -80,6 +80,17 @@ pub(crate) async fn virtual_key_auth(
             if permissions.providers.is_empty()
                 || permissions.providers.iter().any(|p| p == &id) =>
         {
+            if req.method() == Method::POST && permissions.token_limit_exceeded {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(super::super::error_body(
+                        "Virtual key token limit exceeded",
+                        "rate_limit_error",
+                        Some("token_limit_exceeded"),
+                    )),
+                )
+                    .into_response();
+            }
             let session =
                 crate::provider::common::session::RequestSession::new(req.headers(), token, &id);
             req.extensions_mut().insert(session);

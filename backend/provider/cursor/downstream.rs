@@ -458,7 +458,8 @@ mod tests {
             models: "[]".to_string(),
             created_at: 0_i64,
             expires_at: None,
-            revoked_at: None
+            revoked_at: None,
+            tokens_used: 0
         })
         .exec(&mut db)
         .await

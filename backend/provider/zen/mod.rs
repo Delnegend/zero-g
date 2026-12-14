@@ -221,10 +221,7 @@ impl super::common::Provider for Backend {
         _state: &crate::server::AppState,
         _provider: &super::registry::Provider,
     ) -> Result<Vec<crate::openai::Model>, String> {
-        let permissions = crate::server::settings::Permissions {
-            providers: vec![],
-            models: vec![],
-        };
+        let permissions = crate::server::settings::Permissions::default();
         let value = routes::fetch_models(routes::MODELS_URL, &permissions)
             .await
             .map_err(|_| "Unable to discover Zen models".to_string())?;

@@ -136,6 +136,14 @@ pub(crate) struct VirtualKey {
     pub expires_at: Option<i64>,
     /// Time at which the key was revoked.
     pub revoked_at: Option<i64>,
+    /// Optional maximum total tokens (`input + output`) allowed per window.
+    pub token_limit: Option<i64>,
+    /// Optional recurring window duration in seconds; `None` means a lifetime limit.
+    pub token_limit_window_secs: Option<i64>,
+    /// Total tokens consumed in the current window.
+    pub tokens_used: i64,
+    /// Start timestamp in Unix seconds of the current token usage window.
+    pub tokens_window_start: Option<i64>,
 }
 
 /// Persisted provider configuration.

@@ -298,7 +298,8 @@ async fn filter_options_use_current_identity_names() {
             models: "[]".to_string(),
             created_at: 0,
             expires_at: None,
-            revoked_at: None
+            revoked_at: None,
+            tokens_used: 0
         })
         .exec(&mut tx)
         .await?;

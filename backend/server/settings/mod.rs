@@ -21,8 +21,12 @@ pub(crate) mod keys;
 mod list_keys;
 /// Update dashboard settings.
 mod put_settings;
+/// Reset a virtual key's token usage counter.
+mod reset_key_usage;
 /// Revoke a virtual key.
 mod revoke_key;
+/// Token limit window math and usage accounting.
+mod token_limit;
 /// Change a virtual key's expiration.
 mod update_key;
 /// Authenticate virtual key requests.
@@ -36,9 +40,12 @@ use list_keys::__path_list_keys;
 pub(super) use list_keys::list_keys;
 use put_settings::__path_put_settings;
 pub(crate) use put_settings::put_settings;
+use reset_key_usage::__path_reset_key_usage;
+pub(super) use reset_key_usage::reset_key_usage;
 use revoke_key::__path_revoke_key;
 use revoke_key::__path_unrevoke_key;
 pub(super) use revoke_key::{revoke_key, unrevoke_key};
+pub(crate) use token_limit::{TokenLimitWindow, record_token_usage};
 use update_key::__path_update_key;
 pub(super) use update_key::update_key;
 pub(crate) use virtual_key_auth::{virtual_key, virtual_key_auth};
@@ -71,13 +78,19 @@ pub(crate) struct SettingsStore {
     encryption_key: EncryptionKey,
 }
 
-/// Provider and model restrictions associated with a virtual key.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Provider, model, and token-limit restrictions associated with a virtual key.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Permissions {
     /// Allowed provider IDs; an empty list allows all providers.
     pub(crate) providers: Vec<String>,
     /// Allowed model IDs; an empty list allows all models.
     pub(crate) models: Vec<String>,
+    /// Whether this virtual key has a configured token limit.
+    #[serde(default)]
+    pub(crate) has_token_limit: bool,
+    /// Whether this virtual key has reached or exceeded its token limit.
+    #[serde(default)]
+    pub(crate) token_limit_exceeded: bool,
 }
 
 impl Permissions {
@@ -106,6 +119,17 @@ struct KeyInfo {
     /// Revocation time in Unix seconds, if revoked.
     #[schema(required = true)]
     revoked_at: Option<i64>,
+    /// Maximum total tokens allowed per window, if limited.
+    #[schema(required = true)]
+    token_limit: Option<i64>,
+    /// Recurring reset window preset, or null for a lifetime cap.
+    #[schema(required = true)]
+    token_limit_window: Option<TokenLimitWindow>,
+    /// Total tokens consumed in the active window.
+    tokens_used: i64,
+    /// Next automatic window reset time in Unix seconds, if recurring.
+    #[schema(required = true)]
+    tokens_reset_at: Option<i64>,
 }
 
 /// Request to create a named virtual key with optional restrictions.
@@ -121,6 +145,12 @@ pub(super) struct CreateKey {
     models: Vec<String>,
     /// Optional expiration time in Unix seconds.
     expires_at: Option<i64>,
+    /// Optional maximum total tokens (`input + output`) allowed per window.
+    #[serde(default)]
+    token_limit: Option<i64>,
+    /// Optional recurring reset window preset; null means a lifetime limit.
+    #[serde(default)]
+    token_limit_window: Option<TokenLimitWindow>,
 }
 
 /// Replacement configuration for a virtual key.
@@ -137,16 +167,22 @@ pub(super) struct UpdateKey {
     #[serde(default)]
     models: Option<Vec<String>>,
     /// Expiration time in Unix seconds, or null to clear it.
-    #[serde(default, deserialize_with = "deserialize_optional_expiration")]
+    #[serde(default, deserialize_with = "deserialize_optional_nullable")]
     expires_at: Option<Option<i64>>,
+    /// Maximum total tokens allowed per window, or null to clear the limit.
+    #[serde(default, deserialize_with = "deserialize_optional_nullable")]
+    token_limit: Option<Option<i64>>,
+    /// Recurring reset window preset, or null for a lifetime limit.
+    #[serde(default, deserialize_with = "deserialize_optional_nullable")]
+    token_limit_window: Option<Option<TokenLimitWindow>>,
 }
 
-/// Allow omitting the field, explicit null, or an integer.
+/// Allow omitting the field, explicit null, or a typed value.
 #[allow(clippy::option_option)]
-fn deserialize_optional_expiration<'de, D: serde::Deserializer<'de>>(
+fn deserialize_optional_nullable<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<Option<i64>>, D::Error> {
-    Ok(Some(Option::<i64>::deserialize(deserializer)?))
+) -> Result<Option<Option<T>>, D::Error> {
+    Ok(Some(Option::<T>::deserialize(deserializer)?))
 }
 /// Current Unix time in seconds.
 pub(crate) fn unix_now() -> i64 {
@@ -198,6 +234,17 @@ struct CreatedKey {
     /// Revocation time in Unix seconds, initially null.
     #[schema(required = true)]
     revoked_at: Option<i64>,
+    /// Maximum total tokens allowed per window, if limited.
+    #[schema(required = true)]
+    token_limit: Option<i64>,
+    /// Recurring reset window preset, or null for a lifetime cap.
+    #[schema(required = true)]
+    token_limit_window: Option<TokenLimitWindow>,
+    /// Total tokens consumed in the active window (initially `0`).
+    tokens_used: i64,
+    /// Next automatic window reset time in Unix seconds, if recurring.
+    #[schema(required = true)]
+    tokens_reset_at: Option<i64>,
     /// Secret token, returned only on creation.
     key: String,
 }
@@ -212,7 +259,8 @@ struct CreatedKey {
         create_key,
         revoke_key,
         unrevoke_key,
-        update_key
+        update_key,
+        reset_key_usage
     ),
     components(schemas(
         SettingsResponse,
@@ -221,7 +269,8 @@ struct CreatedKey {
         CreateKey,
         UpdateKey,
         KeyList,
-        CreatedKey
+        CreatedKey,
+        TokenLimitWindow
     ))
 )]
 pub(crate) struct Api;
@@ -360,17 +409,27 @@ impl SettingsStore {
         else {
             return Ok(None);
         };
-        if row.revoked_at.is_some() || row.expires_at.is_some_and(|expires| expires <= unix_now()) {
+        let now = unix_now();
+        if row.revoked_at.is_some() || row.expires_at.is_some_and(|expires| expires <= now) {
             return Ok(None);
         }
         if let Some(identity) = identity {
             identity.set_virtual_key(&row.id, &row.name);
         }
+        let token_limit_exceeded = token_limit::is_exceeded(
+            row.token_limit,
+            row.tokens_used,
+            row.tokens_window_start,
+            row.token_limit_window_secs,
+            now,
+        );
         let providers = row.providers;
         let models = row.models;
         Ok(Some(Permissions {
             providers: serde_json::from_str(&providers).map_err(|e| e.to_string())?,
             models: serde_json::from_str(&models).map_err(|e| e.to_string())?,
+            has_token_limit: row.token_limit.is_some(),
+            token_limit_exceeded,
         }))
     }
 }

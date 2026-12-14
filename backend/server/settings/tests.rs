@@ -103,6 +103,8 @@ async fn concurrent_key_revocations_have_one_winner() {
             providers: vec![],
             models: vec![],
             expires_at: None,
+            token_limit: None,
+            token_limit_window: None,
         }),
     )
     .await;
@@ -136,6 +138,8 @@ async fn key_expiration_lifecycle() {
         providers: vec![],
         models: vec![],
         expires_at,
+        token_limit: None,
+        token_limit_window: None,
     };
     assert_eq!(
         create_key(State(store.clone()), Json(make(Some(unix_now()))))
@@ -207,6 +211,7 @@ async fn key_expiration_lifecycle() {
         .created_at(row.created_at)
         .expires_at(Some(unix_now()))
         .revoked_at(None)
+        .tokens_used(0)
         .exec(&mut (*store.database.db).clone())
         .await
         .unwrap();
@@ -249,6 +254,8 @@ async fn key_revocation_lifecycle() {
                 providers: vec![],
                 models: vec![],
                 expires_at: None,
+                token_limit: None,
+                token_limit_window: None,
             }),
         )
         .await,
@@ -328,6 +335,8 @@ async fn key_configuration_update_lifecycle() {
                 providers: vec![],
                 models: vec![],
                 expires_at: None,
+                token_limit: None,
+                token_limit_window: None,
             }),
         )
         .await,
@@ -366,7 +375,7 @@ async fn key_configuration_update_lifecycle() {
                 name: Some("Renamed Key".into()),
                 providers: Some(vec!["p1".into()]),
                 models: Some(vec!["m1".into()]),
-                expires_at: None,
+                ..Default::default()
             })
         )
         .await
@@ -418,6 +427,8 @@ async fn key_configuration_update_lifecycle() {
                 providers: vec!["p1".into()],
                 models: vec![],
                 expires_at: None,
+                token_limit: None,
+                token_limit_window: None,
             }),
         )
         .await
@@ -458,10 +469,7 @@ async fn virtual_key_auth_reuses_only_matching_server_context() {
         base_url: String::new(),
         keyless: false,
     };
-    let everything = Permissions {
-        providers: vec![],
-        models: vec![],
-    };
+    let everything = Permissions::default();
     let send =
         |uri: &str, token: Option<&str>, context: Option<crate::provider::registry::Provider>| {
             let mut request = Request::builder().uri(uri);
@@ -526,7 +534,7 @@ async fn virtual_key_auth_reuses_only_matching_server_context() {
         .unwrap();
     request.extensions_mut().insert(Permissions {
         providers: vec!["claude".into()],
-        models: vec![],
+        ..Permissions::default()
     });
     request.extensions_mut().insert(provider("codex", "codex"));
     assert_eq!(
@@ -626,6 +634,8 @@ async fn virtual_keys_persist_enforce_permissions_and_revoke() {
                 providers: vec!["missing".into()],
                 models: vec![],
                 expires_at: None,
+                token_limit: None,
+                token_limit_window: None,
             })
         )
         .await
@@ -639,6 +649,8 @@ async fn virtual_keys_persist_enforce_permissions_and_revoke() {
             providers: vec!["account-a".into()],
             models: vec!["allowed-model".into()],
             expires_at: None,
+            token_limit: None,
+            token_limit_window: None,
         }),
     )
     .await;
@@ -827,6 +839,8 @@ async fn authenticated_session_cache_is_isolated() {
                 providers: vec![],
                 models: vec![],
                 expires_at: None,
+                token_limit: None,
+                token_limit_window: None,
             }),
         )
         .await;
@@ -957,4 +971,197 @@ async fn authenticated_session_cache_is_isolated() {
     server.abort();
     drop((app, store));
     std::fs::remove_file(path).unwrap();
+}
+
+/// Token limits validate inputs, track window rollovers, and support admin usage resets.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn token_limit_lifecycle_and_admin_reset() {
+    let store = SettingsStore::new(Database::open(":memory:").await.unwrap(), &key(7))
+        .await
+        .unwrap();
+    // Invalid limit (<= 0) and window without a limit are rejected.
+    for invalid in [
+        CreateKey {
+            name: "bad-zero".into(),
+            providers: vec![],
+            models: vec![],
+            expires_at: None,
+            token_limit: Some(0),
+            token_limit_window: None,
+        },
+        CreateKey {
+            name: "bad-negative".into(),
+            providers: vec![],
+            models: vec![],
+            expires_at: None,
+            token_limit: Some(-5),
+            token_limit_window: Some(TokenLimitWindow::Daily),
+        },
+        CreateKey {
+            name: "window-only".into(),
+            providers: vec![],
+            models: vec![],
+            expires_at: None,
+            token_limit: None,
+            token_limit_window: Some(TokenLimitWindow::Hourly),
+        },
+    ] {
+        assert_eq!(
+            create_key(State(store.clone()), Json(invalid))
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    let created = json_body(
+        create_key(
+            State(store.clone()),
+            Json(CreateKey {
+                name: "capped".into(),
+                providers: vec![],
+                models: vec![],
+                expires_at: None,
+                token_limit: Some(100),
+                token_limit_window: Some(TokenLimitWindow::Hourly),
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(created["token_limit"], 100);
+    assert_eq!(created["token_limit_window"], "hourly");
+    assert_eq!(created["tokens_used"], 0);
+    assert!(created["tokens_reset_at"].is_i64());
+    let id = created["id"].as_str().unwrap().to_owned();
+    let token = created["key"].as_str().unwrap().to_owned();
+
+    // Below cap: allowed.
+    transaction_with_retry!(store.database, |mut tx| {
+        record_token_usage(&mut tx, &id, 60, unix_now()).await?;
+        tx.commit().await?;
+        Ok(())
+    })
+    .unwrap();
+    let perms = store.permissions(&token, None).await.unwrap().unwrap();
+    assert!(perms.has_token_limit);
+    assert!(!perms.token_limit_exceeded);
+
+    // Reaching cap: blocked.
+    transaction_with_retry!(store.database, |mut tx| {
+        record_token_usage(&mut tx, &id, 40, unix_now()).await?;
+        tx.commit().await?;
+        Ok(())
+    })
+    .unwrap();
+    let perms = store.permissions(&token, None).await.unwrap().unwrap();
+    assert!(perms.token_limit_exceeded);
+    let listed = json_body(list_keys(State(store.clone())).await).await;
+    assert_eq!(listed["keys"][0]["tokens_used"], 100);
+
+    // Raising the cap keeps existing usage and unblocks the key.
+    assert_eq!(
+        update_key(
+            State(store.clone()),
+            Path(id.clone()),
+            Json(UpdateKey {
+                token_limit: Some(Some(200)),
+                ..Default::default()
+            })
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    let perms = store.permissions(&token, None).await.unwrap().unwrap();
+    assert!(!perms.token_limit_exceeded);
+    assert_eq!(
+        json_body(list_keys(State(store.clone())).await).await["keys"][0]["tokens_used"],
+        100
+    );
+
+    // Admin reset zeroes usage and restarts the window.
+    assert_eq!(
+        reset_key_usage(State(store.clone()), Path(id.clone()))
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        json_body(list_keys(State(store.clone())).await).await["keys"][0]["tokens_used"],
+        0
+    );
+    assert_eq!(
+        reset_key_usage(State(store.clone()), Path("missing".into()))
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // Expired recurring window lazily rolls back to zero on read and permissions checks.
+    let mut row = VirtualKey::filter_by_id(id.as_str())
+        .first()
+        .exec(&mut (*store.database.db).clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut update = row.update();
+    update.set_tokens_used(200);
+    update.set_tokens_window_start(Some(unix_now().saturating_sub(7200)));
+    update
+        .exec(&mut (*store.database.db).clone())
+        .await
+        .unwrap();
+    assert!(
+        !store
+            .permissions(&token, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .token_limit_exceeded
+    );
+    assert_eq!(
+        json_body(list_keys(State(store.clone())).await).await["keys"][0]["tokens_used"],
+        0
+    );
+
+    // Clearing the token limit also clears its window and disables enforcement.
+    assert_eq!(
+        update_key(
+            State(store.clone()),
+            Path(id.clone()),
+            Json(UpdateKey {
+                token_limit: Some(None),
+                ..Default::default()
+            })
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    let cleared = json_body(list_keys(State(store.clone())).await).await;
+    assert!(cleared["keys"][0]["token_limit"].is_null());
+    assert!(cleared["keys"][0]["token_limit_window"].is_null());
+    assert!(cleared["keys"][0]["tokens_reset_at"].is_null());
+    assert!(
+        !store
+            .permissions(&token, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .has_token_limit
+    );
+
+    // Revoked key rejects admin reset with 409 Conflict.
+    assert_eq!(
+        revoke_key(State(store.clone()), Path(id.clone()))
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        reset_key_usage(State(store), Path(id)).await.status(),
+        StatusCode::CONFLICT
+    );
 }

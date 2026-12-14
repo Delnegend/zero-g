@@ -622,10 +622,7 @@ mod tests {
             .route("/v1/models", get(models_handler))
             .route("/v1/chat/completions", post(chat_handler))
             .route("/v1/responses", post(responses_handler))
-            .layer(Extension(Permissions {
-                providers: vec![],
-                models: vec![],
-            }))
+            .layer(Extension(Permissions::default()))
             .layer(Extension(Provider {
                 id: "codex".into(),
                 name: "Codex".into(),
@@ -711,8 +708,8 @@ mod tests {
     #[test]
     fn policy_checks_effective_model_for_all_aliases() {
         let permissions = Permissions {
-            providers: vec![],
             models: vec!["gpt-5.5".into()],
+            ..Permissions::default()
         };
         for model in ["gpt-5.5", "codex/gpt-5.5", "openai-codex/gpt-5.5"] {
             assert!(permissions.allows_model(&strip_codex_prefix(model)));

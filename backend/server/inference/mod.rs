@@ -124,6 +124,24 @@ pub(super) async fn authenticate_post(
     let identity = crate::provider::common::request_identity::RequestIdentity::default();
     match permissions(&state, request.headers(), Some(&identity)).await {
         Ok(permissions) => {
+            if permissions.token_limit_exceeded
+                && !request
+                    .uri()
+                    .path()
+                    .starts_with("/v1/messages/count_tokens")
+            {
+                let message = "Virtual key token limit exceeded";
+                return if request.uri().path().starts_with("/v1/messages") {
+                    provider::claude::passthrough::error(StatusCode::TOO_MANY_REQUESTS, message)
+                } else {
+                    error(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        message,
+                        "rate_limit_error",
+                        "token_limit_exceeded",
+                    )
+                };
+            }
             request.extensions_mut().insert(identity);
             request.extensions_mut().insert(permissions);
             next.run(request).await

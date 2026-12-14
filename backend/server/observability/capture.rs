@@ -172,6 +172,24 @@ pub(in crate::server) async fn capture(
                     };
                     let result = transaction_with_retry!(database, |mut tx| {
                         insert(&mut tx, &log, &bodies).await?;
+                        if !log.path.starts_with("/v1/messages/count_tokens")
+                            && let Some(key_id) = log.virtual_key_id.as_deref()
+                        {
+                            let total = log
+                                .input_tokens
+                                .unwrap_or(0)
+                                .max(0)
+                                .saturating_add(log.output_tokens.unwrap_or(0).max(0));
+                            if total > 0 {
+                                crate::server::settings::record_token_usage(
+                                    &mut tx,
+                                    key_id,
+                                    total,
+                                    log.created_at,
+                                )
+                                .await?;
+                            }
+                        }
                         tx.commit().await?;
                         Ok(())
                     });

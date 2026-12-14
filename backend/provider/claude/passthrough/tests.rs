@@ -104,10 +104,7 @@ async fn state() -> AppState {
 
 /// Unrestricted virtual key permissions.
 fn unrestricted() -> Permissions {
-    Permissions {
-        providers: vec![],
-        models: vec![],
-    }
+    Permissions::default()
 }
 
 /// Send one request through the pass-through to `root`.
@@ -337,12 +334,12 @@ async fn key_restrictions_are_enforced_before_sending() {
     let body = json!({"model": "claude-opus-4-8", "messages": []}).to_string();
     for permissions in [
         Permissions {
-            providers: vec![],
             models: vec!["claude-haiku-4-5".into()],
+            ..Permissions::default()
         },
         Permissions {
             providers: vec!["codex".into()],
-            models: vec![],
+            ..Permissions::default()
         },
     ] {
         let response = send(

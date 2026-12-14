@@ -104,8 +104,8 @@ async fn restricted_model_listing_filters_and_rejects_invalid_upstream() {
         keyless: false,
     };
     let permissions = Permissions {
-        providers: vec![],
         models: vec!["allowed".into()],
+        ..Permissions::default()
     };
     let router = Router::new()
         .route("/v1/models", axum::routing::get(models_handler))

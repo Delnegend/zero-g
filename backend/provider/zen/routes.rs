@@ -286,14 +286,38 @@ async fn inference_with_base(
     if let Err(response) = check_model(&body, permissions) {
         return response.into_response();
     }
-    match send_upstream(
+    let original_body = body.clone();
+    let (body, injected) = if path == "chat/completions" {
+        openai::inject_stream_usage(body, permissions.has_token_limit)
+    } else {
+        (body, false)
+    };
+    let response = match send_upstream(
         settings, provider, base, path, request.0, request.1, body, identity,
     )
     .await
     {
-        Ok(response) => openai::forward(response),
-        Err(error) => error.into_response(),
+        Ok(response) => response,
+        Err(error) => return error.into_response(),
+    };
+    if injected && response.status() == StatusCode::BAD_REQUEST {
+        return match send_upstream(
+            settings,
+            provider,
+            base,
+            path,
+            request.0,
+            request.1,
+            original_body,
+            identity,
+        )
+        .await
+        {
+            Ok(response) => openai::forward(response),
+            Err(error) => error.into_response(),
+        };
     }
+    openai::forward_chat(response, injected, identity.cloned())
 }
 
 /// Handle an OpenAI-compatible chat request.
@@ -359,13 +383,13 @@ mod tests {
         let url = format!("http://{}/models", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let permissions = Permissions {
-            providers: vec![],
             models: vec![
                 "gpt-paid".into(),
                 "new-free".into(),
                 "model:free".into(),
                 "big-pickle".into(),
             ],
+            ..Permissions::default()
         };
         let mut models = fetch_official_models(&url, &permissions).await.unwrap();
         let metadata = json!({"gpt-paid":{"name":"Paid"}, "new-free":{"name":"Free"},
@@ -545,8 +569,8 @@ mod tests {
         headers.insert("x-api-key", "private".parse().unwrap());
         headers.insert("x-custom", "test".parse().unwrap());
         let permissions = Permissions {
-            providers: vec![],
             models: vec!["model:free".into(), "gpt-paid".into()],
+            ..Permissions::default()
         };
         for request_body in [
             body.clone(),
@@ -594,8 +618,8 @@ mod tests {
             .unwrap();
         assert_eq!(bytes, "data: [DONE]\n\n");
         let denied = Permissions {
-            providers: vec![],
             models: vec!["other".into()],
+            ..Permissions::default()
         };
         let response = inference_with_base(
             &store,

@@ -129,7 +129,13 @@ async fn inference(
     if let Err(response) = check_model(&body, &permissions) {
         return response.into_response();
     }
-    match send(
+    let original_body = body.clone();
+    let (body, injected) = if path == "chat/completions" {
+        openai::inject_stream_usage(body, permissions.has_token_limit)
+    } else {
+        (body, false)
+    };
+    let response = match send(
         &state.settings,
         &provider,
         upstream,
@@ -142,9 +148,28 @@ async fn inference(
     )
     .await
     {
-        Ok(response) => openai::forward(response),
-        Err(response) => response.into_response(),
+        Ok(response) => response,
+        Err(response) => return response.into_response(),
+    };
+    if injected && response.status() == axum::http::StatusCode::BAD_REQUEST {
+        return match send(
+            &state.settings,
+            &provider,
+            upstream,
+            path,
+            query.as_deref(),
+            Method::POST,
+            &headers,
+            Some(original_body),
+            identity,
+        )
+        .await
+        {
+            Ok(response) => openai::forward(response),
+            Err(response) => response.into_response(),
+        };
     }
+    openai::forward_chat(response, injected, identity.cloned())
 }
 
 /// Handle chat completion requests.

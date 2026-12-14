@@ -5,7 +5,7 @@ pub(crate) mod routes;
 /// Upstream HTTP request forwarding.
 mod upstream;
 
-pub(crate) use downstream::forward;
+pub(crate) use downstream::{forward, forward_chat, inject_stream_usage};
 pub(crate) use upstream::{send, send_with_headers};
 
 use crate::provider::registry::Provider;

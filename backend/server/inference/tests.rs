@@ -680,3 +680,281 @@ async fn anthropic_messages_accept_x_api_key_and_answer_in_anthropic_shape() {
     first_task.abort();
     second_task.abort();
 }
+
+/// Token-limited keys inject streaming usage upstream, strip it from the wire reply,
+/// enforce 429 once exceeded, and recover after an admin reset.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn token_limit_captures_streaming_usage_enforces_429_and_recovers_on_reset() {
+    let seen_bodies = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<Value>::new()));
+    let reject_stream_options = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen_clone = seen_bodies.clone();
+    let reject_clone = reject_stream_options.clone();
+    let upstream = Router::new()
+        .route(
+            "/v1/models",
+            get(|| async { Json(json!({"object":"list","data":[{"id":"m1"}]})) }),
+        )
+        .route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let seen = seen_clone.clone();
+                let reject = reject_clone.clone();
+                async move {
+                    seen.lock().await.push(body.clone());
+                    if reject.load(Ordering::SeqCst) && body.get("stream_options").is_some() {
+                        return (
+                            StatusCode::BAD_REQUEST,
+                            Json(json!({"error":{"message":"unknown stream_options"}})),
+                        )
+                            .into_response();
+                    }
+                    let include = body
+                        .pointer("/stream_options/include_usage")
+                        .and_then(Value::as_bool)
+                        == Some(true);
+                    let mut sse = String::from(
+                        "data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"usage\":null}\n\n",
+                    );
+                    if include {
+                        sse.push_str(
+                            "data: {\"id\":\"1\",\"choices\":[],\"usage\":{\"prompt_tokens\":70,\"completion_tokens\":30}}\n\n",
+                        );
+                    }
+                    sse.push_str("data: [DONE]\n\n");
+                    ([(header::CONTENT_TYPE, "text/event-stream")], sse).into_response()
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+
+    let database = Database::open(":memory:").await.unwrap();
+    let store = settings::SettingsStore::new(
+        database.clone(),
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
+    .await
+    .unwrap();
+    let register = registry::router(store.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/providers")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"id":"up","name":"Up","kind":"openai","base_url":base,"keyless":true})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(register.status(), StatusCode::CREATED);
+
+    let state = AppState {
+        providers: crate::provider::Providers::new(),
+        settings: store.clone(),
+        database: database.clone(),
+        dashboard_auth: crate::server::dashboard_auth_config::test_auth().await,
+    };
+    let app = crate::server::create_router(state);
+
+    let created = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/keys")
+                .header(header::HOST, "127.0.0.1:8080")
+                .header(header::AUTHORIZATION, "Basic dGVzdDp0ZXN0")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"name":"capped","token_limit":100,"token_limit_window":"daily"})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = json_body(created).await;
+    let key_id = created["id"].as_str().unwrap().to_owned();
+    let token = created["key"].as_str().unwrap().to_owned();
+
+    // Streamed chat without `stream_options` still captures usage and strips it from the reply.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"model":"up/m1","stream":true,"messages":[]}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let wire = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(wire.contains("\"content\":\"hi\""));
+    assert!(!wire.contains("\"usage\""));
+    assert!(wire.ends_with("data: [DONE]\n\n"));
+    assert_eq!(
+        seen_bodies.lock().await[0]["stream_options"]["include_usage"],
+        true
+    );
+
+    // Wait for async capture task to commit the 100 tokens.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let row = crate::storage::VirtualKey::filter_by_id(key_id.as_str())
+                .first()
+                .exec(&mut (*database.db).clone())
+                .await
+                .unwrap()
+                .unwrap();
+            if row.tokens_used == 100 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("token usage must be persisted after stream completion");
+
+    // Next OpenAI inference POST is rejected with 429 rate_limit_error.
+    let blocked = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"model":"up/m1","messages":[]}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+    let blocked_body = json_body(blocked).await;
+    assert_eq!(blocked_body["error"]["type"], "rate_limit_error");
+    assert_eq!(blocked_body["error"]["code"], "token_limit_exceeded");
+
+    // Anthropic /v1/messages returns an Anthropic-shaped 429.
+    let anthropic_blocked = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/messages")
+                .header("x-api-key", &token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"model":"claude-sonnet"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(anthropic_blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+    let anthropic_body = json_body(anthropic_blocked).await;
+    assert_eq!(anthropic_body["type"], "error");
+    assert_eq!(anthropic_body["error"]["type"], "rate_limit_error");
+
+    // Utility endpoints (/v1/models and /v1/messages/count_tokens) remain unblocked.
+    let models = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/v1/models")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(models.status(), StatusCode::OK);
+    let count = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/messages/count_tokens")
+                .header("x-api-key", &token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"model":"claude-sonnet"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(count.status(), StatusCode::NOT_FOUND);
+
+    // Reset endpoint requires dashboard admin auth.
+    let unauth_reset = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/keys/{key_id}/reset-usage"))
+                .header(header::HOST, "127.0.0.1:8080")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth_reset.status(), StatusCode::UNAUTHORIZED);
+
+    // Admin reset unblocks the key, and a strict upstream rejecting stream_options falls back cleanly.
+    let admin_reset = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/keys/{key_id}/reset-usage"))
+                .header(header::HOST, "127.0.0.1:8080")
+                .header(header::AUTHORIZATION, "Basic dGVzdDp0ZXN0")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(admin_reset.status(), StatusCode::NO_CONTENT);
+
+    reject_stream_options.store(true, Ordering::SeqCst);
+    let fallback = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"model":"up/m1","stream":true,"messages":[]}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fallback.status(), StatusCode::OK);
+    let recorded = seen_bodies.lock().await;
+    assert_eq!(recorded.len(), 3);
+    assert!(recorded[1].get("stream_options").is_some());
+    assert!(recorded[2].get("stream_options").is_none());
+    drop(recorded);
+
+    server.abort();
+}

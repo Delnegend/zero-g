@@ -10,6 +10,23 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
 };
 
+/// Validates static fields of a key creation request before opening a transaction.
+fn validate_create_key(input: &CreateKey, now: i64) -> Result<(), &'static str> {
+    if input.name.trim().is_empty() || input.models.iter().any(|m| m.trim().is_empty()) {
+        return Err("Invalid key name, provider, or model");
+    }
+    if input.expires_at.is_some_and(|expires| expires <= now) {
+        return Err("Expiration must be in the future");
+    }
+    if input.token_limit.is_some_and(|limit| limit <= 0) {
+        return Err("Token limit must be greater than zero");
+    }
+    if input.token_limit.is_none() && input.token_limit_window.is_some() {
+        return Err("A token limit window requires a token limit");
+    }
+    Ok(())
+}
+
 /// Creates a virtual key and returns its token once.
 #[utoipa::path(post, path = "/api/keys", operation_id = "createKey",
     request_body = CreateKey,
@@ -20,12 +37,9 @@ pub(in crate::server) async fn create_key(
     State(store): State<SettingsStore>,
     Json(input): Json<CreateKey>,
 ) -> Response {
-    if input.name.trim().is_empty() || input.models.iter().any(|m| m.trim().is_empty()) {
-        return (
-            StatusCode::BAD_REQUEST,
-            "Invalid key name, provider, or model",
-        )
-            .into_response();
+    let created_at = super::unix_now();
+    if let Err(message) = validate_create_key(&input, created_at) {
+        return (StatusCode::BAD_REQUEST, message).into_response();
     }
     let mut random = [0u8; 32];
     if SystemRandom::new().fill(&mut random).is_err() {
@@ -37,13 +51,11 @@ pub(in crate::server) async fn create_key(
     );
     let hash = digest::digest(&digest::SHA256, token.as_bytes());
     let id = uuid::Uuid::new_v4().to_string();
-    let created_at = super::unix_now();
-    if input
-        .expires_at
-        .is_some_and(|expires| expires <= created_at)
-    {
-        return (StatusCode::BAD_REQUEST, "Expiration must be in the future").into_response();
-    }
+    let token_limit_window_secs = input
+        .token_limit_window
+        .map(super::TokenLimitWindow::seconds);
+    let tokens_window_start = token_limit_window_secs.map(|_| created_at);
+    let tokens_reset_at = token_limit_window_secs.map(|window| created_at.saturating_add(window));
     let providers = match serde_json::to_string(&input.providers) {
         Ok(v) => v,
         Err(e) => return internal_error(&e.to_string()),
@@ -70,7 +82,11 @@ pub(in crate::server) async fn create_key(
             models: models.clone(),
             created_at,
             expires_at: input.expires_at,
-            revoked_at: None
+            revoked_at: None,
+            token_limit: input.token_limit,
+            token_limit_window_secs,
+            tokens_used: 0,
+            tokens_window_start
         })
         .exec(&mut tx)
         .await?;
@@ -88,6 +104,10 @@ pub(in crate::server) async fn create_key(
                 created_at,
                 expires_at: input.expires_at,
                 revoked_at: None,
+                token_limit: input.token_limit,
+                token_limit_window: input.token_limit_window,
+                tokens_used: 0,
+                tokens_reset_at,
                 key: token,
             }),
         )

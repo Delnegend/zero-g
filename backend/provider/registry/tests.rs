@@ -468,7 +468,8 @@ async fn provider_recreation_respects_virtual_keys() {
         models: "[]".to_string(),
         created_at: 0,
         expires_at: Some(1),
-        revoked_at: None
+        revoked_at: None,
+        tokens_used: 0
     })
     .exec(&mut db)
     .await
@@ -487,6 +488,7 @@ async fn provider_recreation_respects_virtual_keys() {
         .created_at(0)
         .expires_at(Some(1))
         .revoked_at(Some(1))
+        .tokens_used(0)
         .exec(&mut db)
         .await
         .unwrap();
@@ -510,7 +512,8 @@ async fn provider_recreation_respects_virtual_keys() {
         models: "[]".to_string(),
         created_at: 0,
         expires_at: None,
-        revoked_at: None
+        revoked_at: None,
+        tokens_used: 0
     })
     .exec(&mut db)
     .await

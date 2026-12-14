@@ -155,7 +155,8 @@ mod tests {
             models: r#"["cloudflare/clef"]"#.to_string(),
             created_at: 0,
             expires_at: None,
-            revoked_at: None
+            revoked_at: None,
+            tokens_used: 0
         })
         .exec(&mut db)
         .await

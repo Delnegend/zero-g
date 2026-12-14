@@ -49,3 +49,8 @@ snapshot_name = "0008_snapshot.toml"
 id = 358178185575857072
 name = "0009_request_log_path_index.sql"
 snapshot_name = "0009_snapshot.toml"
+
+[[migrations]]
+id = 2843804248557711500
+name = "0010_virtual_key_token_limit.sql"
+snapshot_name = "0010_snapshot.toml"

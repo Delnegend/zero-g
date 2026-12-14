@@ -34,10 +34,7 @@ async fn tool_request_is_rejected_before_upstream() {
     let body = Bytes::from(serde_json::json!({"model":"test", "messages":[{"role":"user","content":"hi"}], "tools":[{"type":"function","function":{"name":"lookup"}}]}).to_string());
     let response = chat_handler(
         State(state),
-        Extension(Permissions {
-            providers: vec![],
-            models: vec![],
-        }),
+        Extension(Permissions::default()),
         Extension(provider),
         None,
         body,

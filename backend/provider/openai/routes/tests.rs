@@ -4,8 +4,8 @@ use serde_json::json;
 #[test]
 fn policy_checks_model_for_streaming_and_non_streaming_requests() {
     let permissions = Permissions {
-        providers: vec![],
         models: vec!["allowed".into()],
+        ..Permissions::default()
     };
     for stream in [true, false] {
         assert!(
@@ -42,13 +42,10 @@ fn policy_checks_model_for_streaming_and_non_streaming_requests() {
 #[test]
 fn fallback_selection_checks_every_model_and_rejects_ambiguous_input() {
     let restricted = Permissions {
-        providers: vec![],
         models: vec!["vendor/allowed".into(), "vendor/second".into()],
+        ..Permissions::default()
     };
-    let unrestricted = Permissions {
-        providers: vec![],
-        models: vec![],
-    };
+    let unrestricted = Permissions::default();
     for body in [
         r#"{"model":"vendor/allowed","models":["vendor/allowed","vendor/second"]}"#,
         r#"{"models":["vendor/allowed","vendor/second"]}"#,
@@ -101,8 +98,8 @@ fn fallback_selection_checks_every_model_and_rejects_ambiguous_input() {
 #[test]
 fn model_listing_preserves_metadata_and_filters_unknown_models() {
     let permissions = Permissions {
-        providers: vec![],
         models: vec!["allowed".into()],
+        ..Permissions::default()
     };
     let mut value = json!({"object":"list", "data":[{"id":"allowed","extra":1},{"id":"other"},{"name":"missing"}], "next":"page"});
     assert!(filter_models(&mut value, &permissions));
@@ -197,7 +194,8 @@ async fn fixed_compatible_router_enforces_scope_and_forwards_nested_models() {
         models: "[\"vendor/nested-model\"]".to_string(),
         created_at: 0,
         expires_at: None,
-        revoked_at: None
+        revoked_at: None,
+        tokens_used: 0
     })
     .exec(&mut db)
     .await
@@ -213,7 +211,8 @@ async fn fixed_compatible_router_enforces_scope_and_forwards_nested_models() {
         models: "[]".to_string(),
         created_at: 0,
         expires_at: None,
-        revoked_at: None
+        revoked_at: None,
+        tokens_used: 0
     })
     .exec(&mut db)
     .await
