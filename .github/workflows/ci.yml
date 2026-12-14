@@ -25,7 +25,6 @@ jobs:
       cache: true
       cache-shared-key: zero-g
       bun: true
-      bun-version: "1.4.4"
       bun-dir: frontend
 
   scan:
