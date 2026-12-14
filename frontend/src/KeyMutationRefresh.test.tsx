@@ -377,10 +377,7 @@ test("creating a key with a token limit and resetting usage updates the key list
     assert.equal((submit as HTMLButtonElement).disabled, false),
   );
   await user.type(within(createDialog).getByLabelText("Name"), "Limited key");
-  await user.type(
-    within(createDialog).getByLabelText("Token limit (optional)"),
-    "50000",
-  );
+  await user.type(within(createDialog).getByLabelText("Token limit"), "50000");
   await user.click(submit);
   await screen.findByText("zg-capped-secret");
   assert.deepEqual(createPayload, {

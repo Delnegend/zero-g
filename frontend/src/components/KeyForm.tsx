@@ -396,13 +396,16 @@ export function KeyForm({
           />
         )}
       </form.Field>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid items-end gap-3 sm:grid-cols-2">
         <form.Field name="tokenLimit">
           {(field) => (
-            <Label className="block text-sm font-medium">
-              Token limit (optional)
+            <div className="grid gap-1.5">
+              <Label htmlFor="key-token-limit" className="text-sm font-medium">
+                Token limit
+              </Label>
               <Input
-                className="mt-1 tabular-nums"
+                id="key-token-limit"
+                className="tabular-nums"
                 type="number"
                 inputMode="numeric"
                 min={1}
@@ -419,12 +422,12 @@ export function KeyForm({
                   }
                 }}
               />
-            </Label>
+            </div>
           )}
         </form.Field>
         <form.Subscribe selector={(state) => state.values.tokenLimit.trim()}>
           {(trimmedLimit) => (
-            <div className="grid gap-1">
+            <div className="grid gap-1.5">
               <Label
                 htmlFor="key-token-limit-window"
                 className="text-sm font-medium"
@@ -447,7 +450,7 @@ export function KeyForm({
                   >
                     <SelectTrigger
                       id="key-token-limit-window"
-                      className="w-full"
+                      className="w-full data-[size=default]:h-9"
                     >
                       <SelectValue />
                     </SelectTrigger>
