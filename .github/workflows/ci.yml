@@ -22,8 +22,6 @@ jobs:
     permissions:
       contents: read
     with:
-      cache: true
-      cache-shared-key: zero-g
       bun: true
       bun-dir: frontend
 
