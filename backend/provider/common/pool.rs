@@ -1,7 +1,7 @@
 //! Shared credential-pool selection, cooldown filtering, and per-account catalog caching.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
@@ -392,6 +392,45 @@ where
         }
     })
     .await
+}
+
+/// Accumulates the deduplicated union of models across a pool of accounts while attributing
+/// observability identity to the first succeeding credential.
+#[derive(Default)]
+pub(crate) struct ModelPoolUnion {
+    /// Models collected in first-seen order.
+    models: Vec<Model>,
+    /// Model IDs already added to `models`.
+    seen: HashSet<String>,
+    /// Whether at least one account returned a catalog.
+    succeeded: bool,
+}
+
+impl ModelPoolUnion {
+    /// Records a successful account discovery, updating `identity` on the first success.
+    pub(crate) fn record_success(
+        &mut self,
+        credential: &Credential,
+        account_models: Vec<Model>,
+        identity: Option<&RequestIdentity>,
+    ) {
+        if !self.succeeded
+            && let Some(identity) = identity
+        {
+            identity.set_credential(&credential.id, &credential.name);
+        }
+        self.succeeded = true;
+        for model in account_models {
+            if self.seen.insert(model.id.clone()) {
+                self.models.push(model);
+            }
+        }
+    }
+
+    /// Returns the accumulated models if any account succeeded, or `None` otherwise.
+    pub(crate) fn into_result(self) -> Option<Vec<Model>> {
+        self.succeeded.then_some(self.models)
+    }
 }
 
 #[cfg(test)]

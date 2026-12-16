@@ -137,10 +137,7 @@ fn parse_credit(credit: &Value, now: i64) -> Option<ResetCredit> {
     let expires_at = credit
         .get("expires_at")
         .and_then(Value::as_str)
-        .and_then(|value| {
-            time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
-        })
-        .map(time::OffsetDateTime::unix_timestamp);
+        .and_then(crate::util::parse_rfc3339_unix);
     if expires_at.is_some_and(|expires| expires <= now) {
         return None;
     }
@@ -172,7 +169,9 @@ async fn redeem_at(
     // Look again now: the list on screen may be stale, and a spent reset cannot be put back.
     let current = list_at(client, base, token, account, now).await?;
     if !current.credits.iter().any(|credit| credit.id == reset) {
-        return Ok(not_redeemed("That reset is no longer available."));
+        return Ok(RedeemResult::not_redeemed(
+            "That reset is no longer available.",
+        ));
     }
     let response = with_headers(
         client.post(format!("{base}/wham/rate-limit-reset-credits/consume")),
@@ -208,23 +207,15 @@ async fn redeem_at(
             redeemed: true,
             message: "Reset applied.".to_string(),
         }),
-        Some("nothing_to_reset") => Ok(not_redeemed(
+        Some("nothing_to_reset") => Ok(RedeemResult::not_redeemed(
             "Nothing to reset yet: your limits are not used up.",
         )),
-        Some("no_credit") => Ok(not_redeemed("No reset credit is left.")),
-        Some("already_redeemed") => Ok(not_redeemed("That reset was already used.")),
+        Some("no_credit") => Ok(RedeemResult::not_redeemed("No reset credit is left.")),
+        Some("already_redeemed") => Ok(RedeemResult::not_redeemed("That reset was already used.")),
         _ => Err(
             "Codex sent an unexpected answer; the reset may have been spent. Refresh to check."
                 .to_string(),
         ),
-    }
-}
-
-/// A reset that was not spent.
-fn not_redeemed(message: &str) -> RedeemResult {
-    RedeemResult {
-        redeemed: false,
-        message: message.to_owned(),
     }
 }
 

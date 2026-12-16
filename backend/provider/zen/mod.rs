@@ -6,11 +6,9 @@ pub(crate) mod routes;
 /// Upstream Zen API request transport.
 mod upstream;
 
-use crate::database::transaction_with_retry;
 use crate::provider::credentials::SecretKind;
 use crate::provider::quota::QuotaSnapshot;
 use crate::server::settings::SettingsStore;
-use crate::storage::Secret;
 use axum::Json;
 use axum::response::{IntoResponse, Response};
 use axum::{
@@ -63,49 +61,20 @@ pub(crate) async fn connection(
     }
     let session_name = SecretKind::ConsoleSession.name(credential);
     let workspace_name = SecretKind::ConsoleWorkspace.name(credential);
-    let encrypted = input
-        .as_ref()
-        .map(|input| {
-            Ok::<_, String>((
-                store.encrypt(&session_name, &input.session)?,
-                store.encrypt(&workspace_name, &input.workspace_id)?,
-            ))
-        })
-        .transpose();
-    let Ok(encrypted) = encrypted else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
-    let lock = crate::provider::login::credential_lock(credential).await;
-    let _guard = lock.lock().await;
-    let result = transaction_with_retry!(store.database, |mut tx| {
-        if !crate::provider::credentials::owns_auxiliary_secret(
-            &mut tx, provider, credential, "zen",
-        )
-        .await?
-        {
-            return Ok(false);
-        }
-        if let Some((session, workspace)) = &encrypted {
-            Secret::upsert_by_name(session_name.as_str())
-                .value(session.clone())
-                .exec(&mut tx)
-                .await?;
-            Secret::upsert_by_name(workspace_name.as_str())
-                .value(workspace.clone())
-                .exec(&mut tx)
-                .await?;
-        } else {
-            Secret::delete_by_name(&mut tx, &session_name).await?;
-            Secret::delete_by_name(&mut tx, &workspace_name).await?;
-        }
-        tx.commit().await?;
-        Ok(true)
-    });
-    match result {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => StatusCode::NOT_FOUND.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+    crate::provider::credentials::update_auxiliary_secrets(
+        store,
+        provider,
+        credential,
+        "zen",
+        &[
+            (session_name, input.as_ref().map(|i| i.session.as_str())),
+            (
+                workspace_name,
+                input.as_ref().map(|i| i.workspace_id.as_str()),
+            ),
+        ],
+    )
+    .await
 }
 
 /// Zen Console connection API.

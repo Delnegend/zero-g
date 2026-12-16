@@ -52,6 +52,16 @@ pub(crate) struct RedeemResult {
     pub(crate) message: String,
 }
 
+impl RedeemResult {
+    /// Constructs an outcome for a reset that was not spent.
+    pub(crate) fn not_redeemed(message: impl Into<String>) -> Self {
+        Self {
+            redeemed: false,
+            message: message.into(),
+        }
+    }
+}
+
 /// Credential reset API.
 #[derive(utoipa::OpenApi)]
 #[openapi(

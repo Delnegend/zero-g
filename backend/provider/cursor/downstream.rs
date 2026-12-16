@@ -2,16 +2,17 @@ use axum::{
     Extension, Router,
     extract::State,
     http::StatusCode,
-    response::{IntoResponse, Json, Response},
+    response::{Json, Response},
     routing::{get, post},
 };
 
 use crate::provider::common::{
     cooldown,
     pool::{PoolError, eligible, rank_accounts},
+    proxy::{error_response as error, model_list_response},
 };
 use crate::{
-    openai::{ChatCompletionRequest, ModelListResponse},
+    openai::ChatCompletionRequest,
     provider::{common::request_identity::RequestIdentity, registry::Provider},
     responses::ResponseCreateRequest,
     server::{
@@ -39,15 +40,6 @@ pub(crate) fn router(settings: &SettingsStore) -> Router<AppState> {
         ))
 }
 
-/// Builds an OpenAI-compatible error response.
-fn error(status: StatusCode, message: &str, kind: &str, code: &str) -> Response {
-    (
-        status,
-        Json(crate::server::error_body(message, kind, Some(code))),
-    )
-        .into_response()
-}
-
 /// Removes the optional Cursor provider prefix.
 fn strip_prefix(model: &str) -> &str {
     model.strip_prefix("cursor/").unwrap_or(model)
@@ -60,28 +52,15 @@ async fn models(
     Extension(provider): Extension<Provider>,
     identity: Option<Extension<RequestIdentity>>,
 ) -> Response {
-    match super::models::fetch_catalog_pool(
+    let result = super::models::fetch_catalog_pool(
         &state,
         &provider,
         identity.as_ref().map(|Extension(identity)| identity),
     )
-    .await
-    {
-        Ok(mut data) => {
-            data.retain(|model| permissions.allows_model(strip_prefix(&model.id)));
-            Json(ModelListResponse {
-                object: "list".into(),
-                data,
-            })
-            .into_response()
-        }
-        Err(message) => error(
-            StatusCode::BAD_GATEWAY,
-            &message,
-            "upstream_error",
-            "bad_gateway",
-        ),
-    }
+    .await;
+    model_list_response(result, |model| {
+        permissions.allows_model(strip_prefix(&model.id))
+    })
 }
 
 /// Handles an `OpenAI` chat completion.

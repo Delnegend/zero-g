@@ -21,3 +21,10 @@ pub(crate) static HTTP_REDIRECT_CLIENT: LazyLock<reqwest::Client> = LazyLock::ne
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
 });
+
+/// Parses an RFC 3339 timestamp string into Unix seconds.
+pub(crate) fn parse_rfc3339_unix(value: &str) -> Option<i64> {
+    time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
+        .ok()
+        .map(time::OffsetDateTime::unix_timestamp)
+}

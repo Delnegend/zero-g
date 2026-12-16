@@ -3,7 +3,7 @@ mod downstream;
 /// Upstream API-key selection and retry transport.
 mod upstream;
 
-pub(crate) use downstream::model_response;
+pub(crate) use downstream::{error_response, model_list_response, model_response};
 pub(crate) use upstream::retry_api_keys;
 
 use axum::http::{StatusCode, header};

@@ -16,10 +16,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    database::transaction_with_retry,
     provider::{common, openai, quota::QuotaSnapshot, registry::Provider},
     server::{AppState, settings::SettingsStore},
-    storage::Secret,
 };
 
 /// `OpenRouter`'s fixed inference endpoint.
@@ -219,42 +217,17 @@ async fn connection(
         return (StatusCode::BAD_REQUEST, "Invalid management key").into_response();
     }
     let name = crate::provider::credentials::SecretKind::OpenrouterManagementKey.name(credential);
-    let Ok(encrypted) = input
-        .as_ref()
-        .map(|input| store.encrypt(&name, &input.management_key))
-        .transpose()
-    else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
-    let lock = crate::provider::login::credential_lock(credential).await;
-    let _guard = lock.lock().await;
-    let result = transaction_with_retry!(store.database, |mut tx| {
-        if !crate::provider::credentials::owns_auxiliary_secret(
-            &mut tx,
-            provider,
-            credential,
-            "openrouter",
-        )
-        .await?
-        {
-            return Ok(false);
-        }
-        if let Some(value) = &encrypted {
-            Secret::upsert_by_name(name.as_str())
-                .value(value.clone())
-                .exec(&mut tx)
-                .await?;
-        } else {
-            Secret::delete_by_name(&mut tx, &name).await?;
-        }
-        tx.commit().await?;
-        Ok(true)
-    });
-    match result {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => StatusCode::NOT_FOUND.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+    crate::provider::credentials::update_auxiliary_secrets(
+        store,
+        provider,
+        credential,
+        "openrouter",
+        &[(
+            name,
+            input.as_ref().map(|input| input.management_key.as_str()),
+        )],
+    )
+    .await
 }
 
 /// Save the management key for an `OpenRouter` credential.
@@ -360,7 +333,7 @@ impl common::QuotaProvider for Backend {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::storage::{ProviderCredential, ProviderRecord};
+    use crate::storage::{ProviderCredential, ProviderRecord, Secret};
     use crate::{database::Database, provider::common::QuotaProvider};
     use axum::{body::Body, http::Request};
     use serde_json::json;

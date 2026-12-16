@@ -207,10 +207,8 @@ pub(crate) async fn fetch_catalog_pool(
     let credentials = eligible(&state.settings, provider)
         .await
         .map_err(|error| error.to_string())?;
-    let mut models = Vec::new();
-    let mut seen = HashSet::new();
+    let mut union = crate::provider::common::pool::ModelPoolUnion::default();
     let mut last_error = None;
-    let mut succeeded = false;
     for credential in credentials {
         let token =
             match super::auth::access_token(&state.settings, &provider.id, &credential.id).await {
@@ -222,15 +220,7 @@ pub(crate) async fn fetch_catalog_pool(
             };
         match fetch_account_models(provider, &credential.id, &token).await {
             Ok(account_models) => {
-                if !succeeded && let Some(identity) = identity {
-                    identity.set_credential(&credential.id, &credential.name);
-                }
-                succeeded = true;
-                for model in account_models {
-                    if seen.insert(model.id.clone()) {
-                        models.push(model);
-                    }
-                }
+                union.record_success(&credential, account_models, identity);
             }
             Err(error) => {
                 if last_error.is_none() || error.retryable() {
@@ -239,13 +229,11 @@ pub(crate) async fn fetch_catalog_pool(
             }
         }
     }
-    if succeeded {
-        Ok(models)
-    } else {
-        Err(last_error.unwrap_or_else(|| {
+    union.into_result().ok_or_else(|| {
+        last_error.unwrap_or_else(|| {
             "Cursor is not configured. Authenticate on the dashboard Providers page.".to_string()
-        }))
-    }
+        })
+    })
 }
 
 /// Execute an authenticated unary protobuf request.

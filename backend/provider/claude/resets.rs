@@ -144,10 +144,7 @@ fn parse_grant(grant: &Value, now: i64) -> Option<ResetCredit> {
     let expires_at = grant
         .get("ends_at")
         .and_then(Value::as_str)
-        .and_then(|value| {
-            time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
-        })
-        .map(time::OffsetDateTime::unix_timestamp);
+        .and_then(crate::util::parse_rfc3339_unix);
     if expires_at.is_some_and(|expires| expires <= now) {
         return None;
     }
@@ -193,10 +190,12 @@ async fn redeem_at(
     // Look again now: the list on screen may be stale, and a spent reset cannot be put back.
     let current = list_at(client, root, token, now).await?;
     let Some(credit) = current.credits.iter().find(|credit| credit.id == reset) else {
-        return Ok(not_redeemed("That reset is no longer available."));
+        return Ok(RedeemResult::not_redeemed(
+            "That reset is no longer available.",
+        ));
     };
     if !credit.usable {
-        return Ok(not_redeemed(
+        return Ok(RedeemResult::not_redeemed(
             credit
                 .note
                 .as_deref()
@@ -248,18 +247,10 @@ async fn redeem_at(
             redeemed: true,
             message: "Reset applied.".to_string(),
         },
-        "already_used" => not_redeemed("That reset was already used."),
-        "not_limited" => not_redeemed("Nothing to reset yet."),
-        other => not_redeemed(&format!("Anthropic answered: {other}")),
+        "already_used" => RedeemResult::not_redeemed("That reset was already used."),
+        "not_limited" => RedeemResult::not_redeemed("Nothing to reset yet."),
+        other => RedeemResult::not_redeemed(format!("Anthropic answered: {other}")),
     })
-}
-
-/// A reset that was not spent.
-fn not_redeemed(message: &str) -> RedeemResult {
-    RedeemResult {
-        redeemed: false,
-        message: message.to_owned(),
-    }
 }
 
 #[cfg(test)]

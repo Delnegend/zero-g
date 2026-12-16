@@ -21,10 +21,13 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    openai::{ChatCompletionRequest, ModelListResponse},
+    openai::ChatCompletionRequest,
     provider::{
         common::{
-            self, proxy::retry_api_keys, request_identity::RequestIdentity, session::RequestSession,
+            self,
+            proxy::{error_response as error, model_list_response, retry_api_keys},
+            request_identity::RequestIdentity,
+            session::RequestSession,
         },
         openai,
         registry::Provider,
@@ -107,15 +110,6 @@ impl openai::ModelEndpoint for GoBackend {
     }
 }
 
-/// Builds an `OpenAI` error response.
-fn error(status: StatusCode, message: &str, kind: &str, code: &str) -> Response {
-    (
-        status,
-        Json(crate::server::error_body(message, kind, Some(code))),
-    )
-        .into_response()
-}
-
 /// Derive a stable UUID thread from the session identity, as the endpoint requires UUIDs.
 fn thread_id(session: &str) -> String {
     if let Ok(id) = uuid::Uuid::parse_str(session) {
@@ -193,22 +187,10 @@ async fn models(
     Extension(permissions): Extension<Permissions>,
     Extension(provider): Extension<Provider>,
 ) -> Response {
-    match openai::discover::<GoBackend>(&state.settings, &provider).await {
-        Ok(mut data) => {
-            data.retain(|model| permissions.allows_model(&model.id));
-            Json(ModelListResponse {
-                object: "list".into(),
-                data,
-            })
-            .into_response()
-        }
-        Err(message) => error(
-            StatusCode::BAD_GATEWAY,
-            &message,
-            "upstream_error",
-            "bad_gateway",
-        ),
-    }
+    model_list_response(
+        openai::discover::<GoBackend>(&state.settings, &provider).await,
+        |model| permissions.allows_model(&model.id),
+    )
 }
 
 /// Handles an `OpenAI` chat completion.

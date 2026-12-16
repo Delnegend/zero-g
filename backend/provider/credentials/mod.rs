@@ -281,8 +281,57 @@ pub(crate) async fn load_oauth<T: serde::de::DeserializeOwned>(
         .transpose()
 }
 
+/// Atomically upserts or deletes a provider's encrypted auxiliary secrets for an owned credential.
+///
+/// Each entry pairs a secret key name with an optional plaintext value (`Some` to encrypt and
+/// upsert, `None` to delete). All entries are written under the credential lock.
+pub(crate) async fn update_auxiliary_secrets(
+    store: &SettingsStore,
+    provider: &str,
+    credential: &str,
+    kind: &str,
+    entries: &[(String, Option<&str>)],
+) -> Response {
+    let Ok(encrypted) = entries
+        .iter()
+        .map(|(name, plaintext)| {
+            let value = plaintext
+                .map(|secret| store.encrypt(name, secret))
+                .transpose()?;
+            Ok::<_, String>((name.clone(), value))
+        })
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let lock = crate::provider::login::credential_lock(credential).await;
+    let _guard = lock.lock().await;
+    let result = transaction_with_retry!(store.database, |mut tx| {
+        if !owns_auxiliary_secret(&mut tx, provider, credential, kind).await? {
+            return Ok(false);
+        }
+        for (name, value) in &encrypted {
+            if let Some(value) = value {
+                Secret::upsert_by_name(name.as_str())
+                    .value(value.clone())
+                    .exec(&mut tx)
+                    .await?;
+            } else {
+                Secret::delete_by_name(&mut tx, name).await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(true)
+    });
+    match result {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => StatusCode::NOT_FOUND.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
 /// Checks auxiliary-secret ownership inside the transaction performing the write.
-pub(crate) async fn owns_auxiliary_secret(
+async fn owns_auxiliary_secret(
     tx: &mut toasty::Transaction<'_>,
     provider_id: &str,
     credential_id: &str,
@@ -421,6 +470,63 @@ async fn written(
     Ok(Some(credential))
 }
 
+/// Encrypts an optional API key under a credential's secret name.
+fn encrypt_api_key(
+    store: &SettingsStore,
+    secret_name: &str,
+    api_key: Option<&str>,
+) -> Result<Option<Vec<u8>>, String> {
+    api_key
+        .map(|key| store.encrypt(secret_name, key))
+        .transpose()
+}
+
+/// Checks whether a provider kind accepts the supplied API key payload.
+fn provider_accepts_api_key(provider_kind: &str, api_key: Option<&str>, creating: bool) -> bool {
+    let Some(kind) = crate::provider::ProviderKind::from_str(provider_kind) else {
+        return false;
+    };
+    if api_key.is_some() && kind.oauth() {
+        return false;
+    }
+    if kind.api_key() && !kind.keyless() {
+        let invalid = if creating {
+            api_key.is_none_or(str::is_empty)
+        } else {
+            api_key.is_some_and(str::is_empty)
+        };
+        if invalid {
+            return false;
+        }
+    }
+    true
+}
+
+/// Maps a credential create/update transaction outcome to an HTTP response.
+async fn write_response(
+    store: &SettingsStore,
+    provider_id: &str,
+    id: &str,
+    result: Result<StatusCode, toasty::Error>,
+    success_status: StatusCode,
+    not_found_message: &'static str,
+) -> Response {
+    match result {
+        Ok(status) if status == success_status => {
+            match written(store, provider_id, id, success_status == StatusCode::OK).await {
+                Ok(Some(value)) => (success_status, Json(value)).into_response(),
+                Ok(None) => (StatusCode::NOT_FOUND, "Credential not found").into_response(),
+                Err(e) => internal(&e),
+            }
+        }
+        Ok(StatusCode::BAD_REQUEST) => {
+            (StatusCode::BAD_REQUEST, "Invalid API key for this provider").into_response()
+        }
+        Ok(_) => (StatusCode::NOT_FOUND, not_found_message).into_response(),
+        Err(e) => internal(&e.to_string()),
+    }
+}
+
 /// Creates a credential and stores any supplied secret.
 #[utoipa::path(post, path = "/api/providers/{id}/credentials", operation_id = "createCredential", params(("id" = String, Path)), request_body = CredentialInput, responses((status = 201, body = Credential), (status = 400, description = "Invalid credential or malformed JSON", body = String, content_type = "text/plain"), (status = 404, description = "Provider or credential not found", body = String, content_type = "text/plain"), (status = 415, description = "Expected JSON content type", body = String, content_type = "text/plain"), (status = 422, description = "Invalid JSON body", body = String, content_type = "text/plain"), (status = 500, description = "Credential storage error", body = String, content_type = "text/plain")))]
 async fn create(
@@ -436,12 +542,7 @@ async fn create(
     let _provider_guard = provider_lock.lock().await;
     let id = uuid::Uuid::new_v4().to_string();
     let secret_name = SecretKind::ApiKey.name(&id);
-    let encrypted = match input
-        .api_key
-        .as_deref()
-        .map(|key| store.encrypt(&secret_name, key))
-        .transpose()
-    {
+    let encrypted = match encrypt_api_key(&store, &secret_name, input.api_key.as_deref()) {
         Ok(value) => value,
         Err(e) => return internal(&e),
     };
@@ -454,13 +555,7 @@ async fn create(
         let Some(provider) = provider else {
             return Ok(StatusCode::NOT_FOUND);
         };
-        let Some(kind) = crate::provider::ProviderKind::from_str(&provider.kind) else {
-            return Ok(StatusCode::BAD_REQUEST);
-        };
-        if encrypted.is_some() && kind.oauth() {
-            return Ok(StatusCode::BAD_REQUEST);
-        }
-        if kind.api_key() && !kind.keyless() && input.api_key.as_deref().is_none_or(str::is_empty) {
+        if !provider_accepts_api_key(&provider.kind, input.api_key.as_deref(), true) {
             return Ok(StatusCode::BAD_REQUEST);
         }
         toasty::create!(ProviderCredential {
@@ -481,18 +576,15 @@ async fn create(
         tx.commit().await?;
         Ok(StatusCode::CREATED)
     });
-    match result {
-        Ok(StatusCode::CREATED) => match written(&store, &provider_id, &id, false).await {
-            Ok(Some(value)) => (StatusCode::CREATED, Json(value)).into_response(),
-            Ok(None) => (StatusCode::NOT_FOUND, "Credential not found").into_response(),
-            Err(e) => internal(&e),
-        },
-        Ok(StatusCode::BAD_REQUEST) => {
-            (StatusCode::BAD_REQUEST, "Invalid API key for this provider").into_response()
-        }
-        Ok(_) => (StatusCode::NOT_FOUND, "Provider not found").into_response(),
-        Err(e) => internal(&e.to_string()),
-    }
+    write_response(
+        &store,
+        &provider_id,
+        &id,
+        result,
+        StatusCode::CREATED,
+        "Provider not found",
+    )
+    .await
 }
 
 /// Updates credential metadata and an optional API key.
@@ -508,12 +600,7 @@ async fn update(
     let lock = crate::provider::login::credential_lock(&id).await;
     let _guard = lock.lock().await;
     let secret_name = SecretKind::ApiKey.name(&id);
-    let encrypted = match input
-        .api_key
-        .as_deref()
-        .map(|key| store.encrypt(&secret_name, key))
-        .transpose()
-    {
+    let encrypted = match encrypt_api_key(&store, &secret_name, input.api_key.as_deref()) {
         Ok(value) => value,
         Err(e) => return internal(&e),
     };
@@ -533,14 +620,7 @@ async fn update(
         if !matches!(row, Some(row) if row.provider_id == provider_id) {
             return Ok(StatusCode::NOT_FOUND);
         }
-        let Some(kind) = crate::provider::ProviderKind::from_str(&provider.kind) else {
-            return Ok(StatusCode::BAD_REQUEST);
-        };
-        if encrypted.is_some() && kind.oauth() {
-            return Ok(StatusCode::BAD_REQUEST);
-        }
-        if kind.api_key() && !kind.keyless() && input.api_key.as_deref().is_some_and(str::is_empty)
-        {
+        if !provider_accepts_api_key(&provider.kind, input.api_key.as_deref(), false) {
             return Ok(StatusCode::BAD_REQUEST);
         }
         toasty::update!(ProviderCredential::filter_by_id(id.as_str()) {
@@ -559,18 +639,15 @@ async fn update(
         tx.commit().await?;
         Ok(StatusCode::OK)
     });
-    match result {
-        Ok(StatusCode::OK) => match written(&store, &provider_id, &id, true).await {
-            Ok(Some(value)) => Json(value).into_response(),
-            Ok(None) => (StatusCode::NOT_FOUND, "Credential not found").into_response(),
-            Err(e) => internal(&e),
-        },
-        Ok(StatusCode::BAD_REQUEST) => {
-            (StatusCode::BAD_REQUEST, "Invalid API key for this provider").into_response()
-        }
-        Ok(_) => (StatusCode::NOT_FOUND, "Credential not found").into_response(),
-        Err(e) => internal(&e.to_string()),
-    }
+    write_response(
+        &store,
+        &provider_id,
+        &id,
+        result,
+        StatusCode::OK,
+        "Credential not found",
+    )
+    .await
 }
 
 /// Deletes a provider credential and its associated state.

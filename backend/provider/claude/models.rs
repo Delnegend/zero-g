@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use axum::http::StatusCode;
@@ -7,7 +6,7 @@ use crate::{
     openai::Model,
     provider::{
         claude::auth,
-        common::pool::{CatalogCache, eligible},
+        common::pool::{CatalogCache, ModelPoolUnion, eligible},
         registry::Provider,
     },
     server::AppState,
@@ -210,10 +209,8 @@ pub(super) async fn discover_at(
     let credentials = eligible(&state.settings, provider)
         .await
         .map_err(|e| e.to_string())?;
-    let mut seen = HashSet::new();
-    let mut models = Vec::new();
+    let mut union = ModelPoolUnion::default();
     let mut last = "No connected Claude credentials".to_string();
-    let mut succeeded = false;
     for credential in credentials {
         match auth::load(&state.settings, &provider.id, &credential.id).await {
             Ok(creds) => {
@@ -226,15 +223,7 @@ pub(super) async fn discover_at(
                 .await
                 {
                     Ok(account_models) => {
-                        if !succeeded && let Some(identity) = identity {
-                            identity.set_credential(&credential.id, &credential.name);
-                        }
-                        succeeded = true;
-                        for model in account_models {
-                            if seen.insert(model.id.clone()) {
-                                models.push(model);
-                            }
-                        }
+                        union.record_success(&credential, account_models, identity);
                     }
                     Err(e) => last = e,
                 }
@@ -242,7 +231,7 @@ pub(super) async fn discover_at(
             Err(e) => last = e,
         }
     }
-    if succeeded { Ok(models) } else { Err(last) }
+    union.into_result().ok_or(last)
 }
 
 /// Authenticated catalog tests.
