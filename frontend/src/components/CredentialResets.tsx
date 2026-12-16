@@ -1,6 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatCountdown } from "@/lib/date";
 import { message } from "../server/api/client";
 import {
   credentialResetsKey,
@@ -9,6 +8,7 @@ import {
   redeemCredentialReset,
   type ResetCredit,
 } from "../server/api/providers";
+import { CountdownTooltip } from "./CountdownTooltip";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
 import {
@@ -19,27 +19,9 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 import { toast } from "./ui/toast";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 /** Provider kinds whose accounts can hold banked resets. */
 export const RESET_PROVIDERS = ["codex", "claude"] as const;
-
-function Expiry({ expiresAt }: { expiresAt: Date }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  const minutes = Math.ceil((expiresAt.getTime() - now) / 60_000);
-  return (
-    <Tooltip>
-      <TooltipTrigger className="text-left whitespace-nowrap underline decoration-dotted underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2">
-        {minutes > 0 ? `Expires in ${formatCountdown(minutes)}` : "Expired"}
-      </TooltipTrigger>
-      <TooltipContent>{expiresAt.toLocaleString()}</TooltipContent>
-    </Tooltip>
-  );
-}
 
 function ResetRow({
   credit,
@@ -66,7 +48,11 @@ function ResetRow({
         </p>
         <p className="text-muted-foreground">
           {expiresAt && Number.isFinite(expiresAt.getTime()) ? (
-            <Expiry expiresAt={expiresAt} />
+            <CountdownTooltip
+              target={expiresAt}
+              prefix="Expires in"
+              expiredLabel="Expired"
+            />
           ) : (
             "No expiry date"
           )}

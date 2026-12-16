@@ -113,9 +113,14 @@ export function SettingsPage() {
     }
   }
 
-  const dayField = (
-    name: "log_retention_days" | "body_retention_days",
+  const numberField = (
+    name:
+      | "log_retention_days"
+      | "body_retention_days"
+      | "pricing_interval_hours"
+      | "discovery_interval_minutes",
     label: string,
+    bounds: { min: number; max?: number; step?: number },
   ) => (
     <form.Field name={name}>
       {(field) => (
@@ -124,8 +129,9 @@ export function SettingsPage() {
           <Input
             className="h-10"
             type="number"
-            min={1}
-            max={36500}
+            min={bounds.min}
+            max={bounds.max}
+            step={bounds.step}
             required
             value={field.state.value}
             onBlur={field.handleBlur}
@@ -175,8 +181,16 @@ export function SettingsPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
-              {dayField("log_retention_days", "Logs, charts and totals (days)")}
-              {dayField("body_retention_days", "Prompts and responses (days)")}
+              {numberField(
+                "log_retention_days",
+                "Logs, charts and totals (days)",
+                { min: 1, max: 36500 },
+              )}
+              {numberField(
+                "body_retention_days",
+                "Prompts and responses (days)",
+                { min: 1, max: 36500 },
+              )}
             </CardContent>
           </Card>
 
@@ -192,46 +206,16 @@ export function SettingsPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
-              <form.Field name="pricing_interval_hours">
-                {(field) => (
-                  <Label className="grid gap-2">
-                    Datasheet sync interval (hours)
-                    <Input
-                      className="h-10"
-                      type="number"
-                      min={0}
-                      step={1}
-                      required
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(e) => {
-                        draftStarted.current = true;
-                        field.handleChange(Number(e.target.value));
-                      }}
-                    />
-                  </Label>
-                )}
-              </form.Field>
-              <form.Field name="discovery_interval_minutes">
-                {(field) => (
-                  <Label className="grid gap-2">
-                    Model discovery interval (minutes)
-                    <Input
-                      className="h-10"
-                      type="number"
-                      min={0}
-                      step={1}
-                      required
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(e) => {
-                        draftStarted.current = true;
-                        field.handleChange(Number(e.target.value));
-                      }}
-                    />
-                  </Label>
-                )}
-              </form.Field>
+              {numberField(
+                "pricing_interval_hours",
+                "Datasheet sync interval (hours)",
+                { min: 0, step: 1 },
+              )}
+              {numberField(
+                "discovery_interval_minutes",
+                "Model discovery interval (minutes)",
+                { min: 0, step: 1 },
+              )}
             </CardContent>
           </Card>
 

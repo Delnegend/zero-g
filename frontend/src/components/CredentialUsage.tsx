@@ -1,7 +1,5 @@
-import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { formatCountdown } from "@/lib/date";
 import { message } from "../server/api/client";
 import {
   credentialUsageOptions,
@@ -9,9 +7,9 @@ import {
 } from "../server/api/providers";
 import { Button } from "./ui/button";
 import { Progress } from "./ui/progress";
+import { CountdownTooltip } from "./CountdownTooltip";
 import { CredentialResets, RESET_PROVIDERS } from "./CredentialResets";
 import { CredentialUsageSkeleton } from "./providers/ProviderSkeletons";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 export const USAGE_PROVIDERS = [
   "agy",
@@ -22,23 +20,6 @@ export const USAGE_PROVIDERS = [
   "openrouter",
   "codev",
 ] as const;
-function ResetTime({ reset }: { reset: Date }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  const minutes = Math.ceil((reset.getTime() - now) / 60_000);
-  const relative = formatCountdown(minutes);
-  return (
-    <Tooltip>
-      <TooltipTrigger className="text-left whitespace-nowrap text-muted-foreground underline decoration-dotted underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2">
-        {minutes > 0 ? `Resets in ${relative}` : "Reset due"}
-      </TooltipTrigger>
-      <TooltipContent>{reset.toLocaleString()}</TooltipContent>
-    </Tooltip>
-  );
-}
 
 function WindowUsage({ window }: { window: QuotaWindow }) {
   const value = window.remaining_percent;
@@ -63,7 +44,12 @@ function WindowUsage({ window }: { window: QuotaWindow }) {
       </p>
       {reset && Number.isFinite(reset.getTime()) && (
         <div className="col-span-2 row-start-3 @md:col-span-1 @md:col-start-4 @md:row-start-1">
-          <ResetTime reset={reset} />
+          <CountdownTooltip
+            target={reset}
+            prefix="Resets in"
+            expiredLabel="Reset due"
+            className="text-muted-foreground"
+          />
         </div>
       )}
     </div>

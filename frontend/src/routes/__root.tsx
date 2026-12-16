@@ -96,88 +96,78 @@ function DashboardSidebar() {
         <SidebarGroup>
           <nav aria-label="Dashboard">
             <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={path === "/" || path === "/llm-logs"}
-                  aria-expanded={observabilityOpen}
-                  tooltip="Observability"
-                  onClick={() => {
-                    if (state === "collapsed" && !isMobile) {
-                      setOpen(true);
-                      setObservabilityOpen(true);
-                    } else {
-                      setObservabilityOpen(!observabilityOpen);
-                    }
-                  }}
-                >
-                  <Activity aria-hidden="true" />
-                  <span>Observability</span>
-                </SidebarMenuButton>
-                {observabilityOpen && (
-                  <SidebarMenuSub>
-                    {(
-                      [
-                        ["/", "Dashboard"],
-                        ["/llm-logs", "LLM Logs"],
-                      ] as const
-                    ).map(([to, label]) => (
-                      <SidebarMenuSubItem key={to}>
-                        <SidebarMenuSubButton
-                          render={<Link to={to} />}
-                          isActive={path === to}
-                          aria-current={path === to ? "page" : undefined}
-                          onClick={() => {
-                            if (isMobile) setOpenMobile(false);
-                          }}
-                        >
-                          <span>{label}</span>
-                        </SidebarMenuSubButton>
-                      </SidebarMenuSubItem>
-                    ))}
-                  </SidebarMenuSub>
-                )}
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={path.startsWith("/models/")}
-                  aria-expanded={modelsOpen}
-                  tooltip="Models"
-                  onClick={() => {
-                    if (state === "collapsed" && !isMobile) {
-                      setOpen(true);
-                      setModelsOpen(true);
-                    } else {
-                      setModelsOpen(!modelsOpen);
-                    }
-                  }}
-                >
-                  <Boxes aria-hidden="true" />
-                  <span>Models</span>
-                </SidebarMenuButton>
-                {modelsOpen && (
-                  <SidebarMenuSub>
-                    {(
-                      [
-                        ["/models/catalog", "Catalog"],
-                        ["/models/providers", "Providers"],
-                      ] as const
-                    ).map(([to, label]) => (
-                      <SidebarMenuSubItem key={to}>
-                        <SidebarMenuSubButton
-                          render={<Link to={to} />}
-                          isActive={path === to}
-                          aria-current={path === to ? "page" : undefined}
-                          onClick={() => {
-                            if (isMobile) setOpenMobile(false);
-                          }}
-                        >
-                          <span>{label}</span>
-                        </SidebarMenuSubButton>
-                      </SidebarMenuSubItem>
-                    ))}
-                  </SidebarMenuSub>
-                )}
-              </SidebarMenuItem>
+              {(
+                [
+                  {
+                    label: "Observability",
+                    icon: Activity,
+                    active: path === "/" || path === "/llm-logs",
+                    open: observabilityOpen,
+                    setOpen: setObservabilityOpen,
+                    links: [
+                      ["/", "Dashboard"],
+                      ["/llm-logs", "LLM Logs"],
+                    ],
+                  },
+                  {
+                    label: "Models",
+                    icon: Boxes,
+                    active: path.startsWith("/models/"),
+                    open: modelsOpen,
+                    setOpen: setModelsOpen,
+                    links: [
+                      ["/models/catalog", "Catalog"],
+                      ["/models/providers", "Providers"],
+                    ],
+                  },
+                ] as const
+              ).map(
+                ({
+                  label,
+                  icon: Icon,
+                  active,
+                  open: groupOpen,
+                  setOpen: setGroupOpen,
+                  links,
+                }) => (
+                  <SidebarMenuItem key={label}>
+                    <SidebarMenuButton
+                      isActive={active}
+                      aria-expanded={groupOpen}
+                      tooltip={label}
+                      onClick={() => {
+                        if (state === "collapsed" && !isMobile) {
+                          setOpen(true);
+                          setGroupOpen(true);
+                        } else {
+                          setGroupOpen(!groupOpen);
+                        }
+                      }}
+                    >
+                      <Icon aria-hidden="true" />
+                      <span>{label}</span>
+                    </SidebarMenuButton>
+                    {groupOpen && (
+                      <SidebarMenuSub>
+                        {links.map(([to, subLabel]) => (
+                          <SidebarMenuSubItem key={to}>
+                            <SidebarMenuSubButton
+                              render={<Link to={to} />}
+                              isActive={path === to}
+                              aria-current={path === to ? "page" : undefined}
+                              onClick={() => {
+                                if (isMobile) setOpenMobile(false);
+                              }}
+                            >
+                              <span>{subLabel}</span>
+                            </SidebarMenuSubButton>
+                          </SidebarMenuSubItem>
+                        ))}
+                      </SidebarMenuSub>
+                    )}
+                  </SidebarMenuItem>
+                ),
+              )}
               {items.map(({ path: to, label, icon: Icon }) => (
                 <SidebarMenuItem key={to}>
                   <SidebarMenuButton
