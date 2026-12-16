@@ -1,68 +1,17 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  within,
+  waitFor,
+  screen,
+  userEvent,
+  KeysPage,
+  mount,
+  resetInteractionTest,
+} from "./interactionTestSetup";
 
-Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {
-  value: true,
-  configurable: true,
-  writable: true,
-});
-Object.defineProperty(globalThis, "scrollTo", {
-  value() {},
-  configurable: true,
-});
-Object.defineProperty(window, "matchMedia", {
-  value: () => ({
-    matches: false,
-    addEventListener() {},
-    removeEventListener() {},
-    addListener() {},
-    removeListener() {},
-  }),
-});
-class ObserverStub {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-for (const target of [globalThis, window]) {
-  Object.defineProperty(target, "ResizeObserver", {
-    value: ObserverStub,
-    configurable: true,
-  });
-  Object.defineProperty(target, "IntersectionObserver", {
-    value: ObserverStub,
-    configurable: true,
-  });
-  Object.defineProperty(target, "requestAnimationFrame", {
-    value: (callback: FrameRequestCallback) =>
-      setTimeout(() => callback(Date.now()), 0),
-    configurable: true,
-  });
-  Object.defineProperty(target, "cancelAnimationFrame", {
-    value: clearTimeout,
-    configurable: true,
-  });
-}
-Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
-  value() {},
-  configurable: true,
-});
-
-// Testing Library and Radix capture the document at import time, after JSDOM setup.
-const { act, render, within, cleanup, waitFor, getQueriesForElement } =
-  await import("@testing-library/react");
-const screen = getQueriesForElement(document.body);
-const userEvent = (await import("@testing-library/user-event")).default;
-const { KeysPage } = await import("./routes/keys");
-const { TooltipProvider } = await import("./components/ui/tooltip");
-const originalFetch = globalThis.fetch;
-
-afterEach(() => {
-  cleanup();
-  globalThis.fetch = originalFetch;
-  document.body.innerHTML = "";
-});
+afterEach(resetInteractionTest);
 
 function setup(operation: "create" | "revoke" | "expiration") {
   let mutations = 0;
@@ -137,16 +86,7 @@ function setup(operation: "create" | "revoke" | "expiration") {
     }
     throw new Error(`Unexpected request: ${method} ${path}`);
   }) as typeof fetch;
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <TooltipProvider>
-        <KeysPage />
-      </TooltipProvider>
-    </QueryClientProvider>,
-  );
+  const { client } = mount(<KeysPage />);
   return { client, mutations: () => mutations };
 }
 
@@ -344,16 +284,7 @@ test("creating a key with a token limit and resetting usage updates the key list
     throw new Error(`Unexpected request: ${method} ${path}`);
   }) as typeof fetch;
 
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <TooltipProvider>
-        <KeysPage />
-      </TooltipProvider>
-    </QueryClientProvider>,
-  );
+  mount(<KeysPage />);
 
   const user = userEvent.setup({ document });
   await screen.findByText(/1,000 \/ 1,000 tokens \(limit reached\)/);

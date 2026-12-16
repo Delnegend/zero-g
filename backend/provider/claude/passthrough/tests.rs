@@ -1,7 +1,4 @@
 use super::*;
-use crate::database::Database;
-use crate::server::settings::SettingsStore;
-use crate::storage::{ProviderCredential, ProviderRecord, Secret};
 use axum::{Router, body::to_bytes, routing::post};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -51,55 +48,7 @@ async fn upstream(refused: &'static [&'static str]) -> (String, Seen) {
 
 /// A gateway state with a Claude provider and two connected accounts, `a` almost always first.
 async fn state() -> AppState {
-    let database = Database::open(":memory:").await.unwrap();
-    let settings = SettingsStore::new(
-        database.clone(),
-        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-    )
-    .await
-    .unwrap();
-    let mut db = (*database.db).clone();
-    toasty::create!(ProviderRecord {
-        id: "claude".to_string(),
-        name: "Claude Code".to_string(),
-        kind: "claude".to_string(),
-        base_url: String::new(),
-        keyless: false,
-        deleted: false
-    })
-    .exec(&mut db)
-    .await
-    .unwrap();
-    for (id, weight) in [("a", 1_000_000_000), ("b", 1)] {
-        toasty::create!(ProviderCredential {
-            id: id.to_string(),
-            provider_id: "claude".to_string(),
-            name: format!("account {id}"),
-            weight,
-            enabled: true
-        })
-        .exec(&mut db)
-        .await
-        .unwrap();
-        let name = format!("credential.{id}.credential");
-        let credential = json!({
-            "access_token": format!("token-{id}"),
-            "refresh_token": "refresh",
-            "expires_at": i64::MAX,
-            "account_id": "acct"
-        });
-        Secret::upsert_by_name(name.as_str())
-            .value(settings.encrypt(&name, &credential.to_string()).unwrap())
-            .exec(&mut db)
-            .await
-            .unwrap();
-    }
-    AppState {
-        providers: crate::provider::Providers::new(),
-        settings,
-        database,
-        dashboard_auth: crate::server::dashboard_auth_config::test_auth().await,
-    }
+    crate::provider::claude::upstream::tests::test_state().await
 }
 
 /// Unrestricted virtual key permissions.

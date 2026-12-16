@@ -149,7 +149,7 @@ where
 /// HTTP transport and credential routing tests.
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use axum::{Router, routing::get};
     use serde_json::Value;
@@ -202,17 +202,12 @@ mod tests {
         assert_eq!(response.status(), reqwest::StatusCode::TEMPORARY_REDIRECT);
     }
 
-    /// Route to the account advertising a model, aggregate discovery across accounts, and keep unlisted models reachable.
-    #[tokio::test]
-    #[allow(clippy::too_many_lines)]
-    async fn routes_by_account_catalog_aggregates_discovery_and_allows_unlisted() {
+    /// Builds an in-memory gateway state with a Claude provider and two connected accounts (`a` weighted first).
+    pub(in crate::provider::claude) async fn test_state() -> crate::server::AppState {
         use crate::database::Database;
-        use crate::provider::registry::Provider;
         use crate::server::{AppState, settings::SettingsStore};
         use crate::storage::{ProviderCredential, ProviderRecord, Secret};
-        use axum::{Json, http::HeaderMap, routing::post};
         use serde_json::json;
-        use std::sync::{Arc, Mutex};
 
         let database = Database::open(":memory:").await.unwrap();
         let settings = SettingsStore::new(
@@ -257,12 +252,23 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let state = AppState {
+        AppState {
             providers: crate::provider::Providers::new(),
             settings,
             database,
             dashboard_auth: crate::server::dashboard_auth_config::test_auth().await,
-        };
+        }
+    }
+
+    /// Route to the account advertising a model, aggregate discovery across accounts, and keep unlisted models reachable.
+    #[tokio::test]
+    async fn routes_by_account_catalog_aggregates_discovery_and_allows_unlisted() {
+        use crate::provider::registry::Provider;
+        use axum::{Json, http::HeaderMap, routing::post};
+        use serde_json::json;
+        use std::sync::{Arc, Mutex};
+
+        let state = test_state().await;
         let provider = Provider {
             id: "claude".into(),
             name: "Claude Code".into(),

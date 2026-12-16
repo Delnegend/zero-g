@@ -83,20 +83,25 @@ export const { ModelCatalogPage } = await import("./routes/models/catalog");
 export const { TooltipProvider } = await import("./components/ui/tooltip");
 const originalFetch = globalThis.fetch;
 
-afterEach(() => {
+export function resetInteractionTest() {
   cleanup();
   globalThis.fetch = originalFetch;
   document.body.innerHTML = "";
-});
+}
+
+afterEach(resetInteractionTest);
 
 export function mount(element: React.ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
-  return render(
-    <QueryClientProvider client={client}>
-      <TooltipProvider>{element}</TooltipProvider>
-    </QueryClientProvider>,
+  return Object.assign(
+    render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>{element}</TooltipProvider>
+      </QueryClientProvider>,
+    ),
+    { client },
   );
 }
 

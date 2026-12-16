@@ -14,6 +14,66 @@ import {
   mount,
 } from "./interactionTestSetup";
 
+const ALPHA_PROVIDER = {
+  id: "alpha",
+  name: "Alpha",
+  kind: "openai",
+  base_url: "https://example.test",
+  keyless: false,
+} as const;
+
+const OLLAMA_PROVIDER = {
+  id: "ollama",
+  name: "Ollama",
+  kind: "openai",
+  base_url: "http://localhost:11434/v1",
+  keyless: true,
+} as const;
+
+const OPENAI_KIND = {
+  value: "openai",
+  label: "OpenAI-compatible",
+  api_key: true,
+  oauth: false,
+  fixed_id: null,
+  fixed_name: null,
+} as const;
+
+const AGY_PROVIDER = {
+  id: "agy",
+  name: "Google Antigravity",
+  kind: "agy",
+  base_url: "",
+  keyless: false,
+} as const;
+
+const AGY_KIND = {
+  value: "agy",
+  label: "Google Antigravity",
+  api_key: false,
+  oauth: false,
+  fixed_id: "agy",
+  fixed_name: "Google Antigravity",
+} as const;
+
+function mountProviderCard(
+  provider: Parameters<typeof ProviderCard>[0]["provider"],
+  kind: Parameters<typeof ProviderCard>[0]["kind"],
+  onDelete: () => void = () => {},
+) {
+  return mount(
+    <TooltipProvider>
+      <ProviderCard
+        provider={provider}
+        kind={kind}
+        onEdit={() => {}}
+        onDelete={onDelete}
+        deleting={false}
+      />
+    </TooltipProvider>,
+  );
+}
+
 test("adding a credential saves it and shows it in the list", async () => {
   let credential:
     | {
@@ -33,30 +93,7 @@ test("adding a credential saves it and shows it in the list", async () => {
     return Response.json({ credentials: credential ? [credential] : [] });
   }) as typeof fetch;
   const user = userEvent.setup();
-  mount(
-    <TooltipProvider>
-      <ProviderCard
-        provider={{
-          id: "alpha",
-          name: "Alpha",
-          kind: "openai",
-          base_url: "https://example.test",
-          keyless: false,
-        }}
-        kind={{
-          value: "openai",
-          label: "OpenAI-compatible",
-          api_key: true,
-          oauth: false,
-          fixed_id: null,
-          fixed_name: null,
-        }}
-        onEdit={() => {}}
-        onDelete={() => {}}
-        deleting={false}
-      />
-    </TooltipProvider>,
-  );
+  mountProviderCard(ALPHA_PROVIDER, OPENAI_KIND);
   await user.click(screen.getByRole("button", { name: "Add credential" }));
   const dialog = await screen.findByRole("dialog", { name: "Add credential" });
   await user.type(within(dialog).getByLabelText("Name"), "Production");
@@ -78,30 +115,7 @@ test("Antigravity credentials ask only for a name and save the defaults", async 
     return Response.json({ credentials: [] });
   }) as typeof fetch;
   const user = userEvent.setup();
-  mount(
-    <TooltipProvider>
-      <ProviderCard
-        provider={{
-          id: "agy",
-          name: "Google Antigravity",
-          kind: "agy",
-          base_url: "",
-          keyless: false,
-        }}
-        kind={{
-          value: "agy",
-          label: "Google Antigravity",
-          api_key: false,
-          oauth: false,
-          fixed_id: "agy",
-          fixed_name: "Google Antigravity",
-        }}
-        onEdit={() => {}}
-        onDelete={() => {}}
-        deleting={false}
-      />
-    </TooltipProvider>,
-  );
+  mountProviderCard(AGY_PROVIDER, AGY_KIND);
   await user.click(screen.getByRole("button", { name: "Add credential" }));
   const dialog = await screen.findByRole("dialog", { name: "Add credential" });
   assert.equal(within(dialog).queryByLabelText("Weight"), null);
@@ -117,30 +131,7 @@ test("Antigravity credentials ask only for a name and save the defaults", async 
 test("keyless provider hides credentials and add button on provider card", async () => {
   globalThis.fetch = (async () =>
     Response.json({ credentials: [] })) as typeof fetch;
-  mount(
-    <TooltipProvider>
-      <ProviderCard
-        provider={{
-          id: "ollama",
-          name: "Ollama",
-          kind: "openai",
-          base_url: "http://localhost:11434/v1",
-          keyless: true,
-        }}
-        kind={{
-          value: "openai",
-          label: "OpenAI-compatible",
-          api_key: true,
-          oauth: false,
-          fixed_id: null,
-          fixed_name: null,
-        }}
-        onEdit={() => {}}
-        onDelete={() => {}}
-        deleting={false}
-      />
-    </TooltipProvider>,
-  );
+  mountProviderCard(OLLAMA_PROVIDER, OPENAI_KIND);
   assert.ok(screen.getByRole("heading", { name: "Ollama" }));
   assert.ok(screen.getByText(/Keyless/));
   assert.equal(screen.queryByRole("button", { name: "Add credential" }), null);
@@ -160,30 +151,7 @@ test("keyless provider allows immediate deletion even if credentials exist", asy
         },
       ],
     })) as typeof fetch;
-  mount(
-    <TooltipProvider>
-      <ProviderCard
-        provider={{
-          id: "ollama",
-          name: "Ollama",
-          kind: "openai",
-          base_url: "http://localhost:11434/v1",
-          keyless: true,
-        }}
-        kind={{
-          value: "openai",
-          label: "OpenAI-compatible",
-          api_key: true,
-          oauth: false,
-          fixed_id: null,
-          fixed_name: null,
-        }}
-        onEdit={() => {}}
-        onDelete={() => {}}
-        deleting={false}
-      />
-    </TooltipProvider>,
-  );
+  mountProviderCard(OLLAMA_PROVIDER, OPENAI_KIND);
   const deleteButton = screen.getByRole("button", { name: "Delete Ollama" });
   await waitFor(() =>
     assert.equal((deleteButton as HTMLButtonElement).disabled, false),
@@ -229,21 +197,8 @@ test("credential editing retains a blank API key unless keyless is selected", as
   const user = userEvent.setup();
   mount(
     <CredentialsCard
-      provider={{
-        id: "alpha",
-        name: "Alpha",
-        kind: "openai",
-        base_url: "https://example.test",
-        keyless: false,
-      }}
-      kind={{
-        value: "openai",
-        label: "OpenAI",
-        api_key: true,
-        oauth: false,
-        fixed_id: null,
-        fixed_name: null,
-      }}
+      provider={ALPHA_PROVIDER}
+      kind={{ ...OPENAI_KIND, label: "OpenAI" }}
       onLogin={() => {}}
       loginBusy={false}
     />,
@@ -309,32 +264,9 @@ test("provider deletion stays unavailable until all credentials are removed", as
   }) as typeof fetch;
   let deleted = false;
   const user = userEvent.setup();
-  mount(
-    <TooltipProvider>
-      <ProviderCard
-        provider={{
-          id: "alpha",
-          name: "Alpha",
-          kind: "openai",
-          base_url: "https://example.test",
-          keyless: false,
-        }}
-        kind={{
-          value: "openai",
-          label: "OpenAI",
-          api_key: true,
-          oauth: false,
-          fixed_id: null,
-          fixed_name: null,
-        }}
-        onEdit={() => {}}
-        onDelete={() => {
-          deleted = true;
-        }}
-        deleting={false}
-      />
-    </TooltipProvider>,
-  );
+  mountProviderCard(ALPHA_PROVIDER, { ...OPENAI_KIND, label: "OpenAI" }, () => {
+    deleted = true;
+  });
   const deleteProvider = screen.getByRole("button", {
     name: "Delete Alpha",
   }) as HTMLButtonElement;
@@ -708,21 +640,8 @@ test("Antigravity cards show when the quota was last reported and have no refres
   }) as typeof fetch;
   mount(
     <CredentialsCard
-      provider={{
-        id: "agy",
-        name: "Google Antigravity",
-        kind: "agy",
-        base_url: "",
-        keyless: false,
-      }}
-      kind={{
-        value: "agy",
-        label: "Google Antigravity",
-        api_key: false,
-        oauth: false,
-        fixed_id: "agy",
-        fixed_name: "Google Antigravity",
-      }}
+      provider={AGY_PROVIDER}
+      kind={AGY_KIND}
       onLogin={() => {}}
       loginBusy={false}
     />,
