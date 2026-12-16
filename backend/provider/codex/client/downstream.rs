@@ -118,10 +118,7 @@ impl CodexClient {
 
         while let Some(item) = byte_stream.next().await {
             let chunk = item.map_err(|e| format!("Stream read error: {e}"))?;
-            let (events, decode_error) = match decoder.push_chunk(&chunk) {
-                Ok(events) => (events, None),
-                Err((events, error)) => (events, Some(error)),
-            };
+            let (events, decode_error) = decode_chunk(&mut decoder, &chunk);
             for ev in events {
                 match ev {
                     CodexParsedEvent::TextDelta(t) => text_acc.push_str(&t),
@@ -284,10 +281,7 @@ impl CodexClient {
 
         while let Some(item) = byte_stream.next().await {
             let chunk = item.map_err(|e| format!("Stream read error: {e}"))?;
-            let (events, decode_error) = match decoder.push_chunk(&chunk) {
-                Ok(events) => (events, None),
-                Err((events, error)) => (events, Some(error)),
-            };
+            let (events, decode_error) = decode_chunk(&mut decoder, &chunk);
             for ev in events {
                 match ev {
                     CodexParsedEvent::TextDelta(text) => output_text.push_str(&text),
@@ -507,6 +501,102 @@ fn serialize_chat_chunk(
     Ok(data)
 }
 
+/// Decodes one SSE byte chunk into parsed events and any trailing decode error.
+fn decode_chunk(
+    decoder: &mut SseLineDecoder,
+    bytes: &[u8],
+) -> (Vec<CodexParsedEvent>, Option<&'static str>) {
+    match decoder.push_chunk(bytes) {
+        Ok(events) => (events, None),
+        Err((events, error)) => (events, Some(error)),
+    }
+}
+
+/// Emits chat completion SSE chunks sharing one completion ID, timestamp, and model.
+struct ChatChunkSink<'a> {
+    /// Outgoing SSE channel.
+    tx: &'a mpsc::Sender<Result<Event, Infallible>>,
+    /// Completion identifier shared across chunks.
+    id: &'a str,
+    /// Creation timestamp in Unix seconds.
+    created: u64,
+    /// Model name echoed in each chunk.
+    model: &'a str,
+    /// Whether chunks should include the `usage` field.
+    include_usage: bool,
+}
+
+impl ChatChunkSink<'_> {
+    /// Serializes and sends a single chunk; returns `false` if the receiver disconnected.
+    async fn send_chunk(&self, chunk: &ChatCompletionChunk, include_usage: bool) -> bool {
+        let Ok(data) = serialize_chat_chunk(chunk, include_usage) else {
+            return true;
+        };
+        self.tx.send(Ok(Event::default().data(data))).await.is_ok()
+    }
+
+    /// Emits a choice delta chunk with an optional finish reason.
+    async fn send_delta(&self, delta: ChunkDelta, finish_reason: Option<String>) -> bool {
+        let chunk = ChatCompletionChunk {
+            id: self.id.to_owned(),
+            object: "chat.completion.chunk".to_string(),
+            created: self.created,
+            model: self.model.to_owned(),
+            choices: vec![ChunkChoice {
+                index: 0,
+                delta,
+                finish_reason,
+            }],
+            usage: None,
+        };
+        self.send_chunk(&chunk, self.include_usage).await
+    }
+
+    /// Emits a tool-call argument delta chunk for an existing tool call index.
+    async fn send_tool_args(&self, index: usize, arguments: String) -> bool {
+        self.send_delta(
+            ChunkDelta {
+                tool_calls: Some(vec![ChunkToolCall {
+                    index: chunk_tool_index(index),
+                    id: None,
+                    r#type: None,
+                    thought_signature: None,
+                    function: Some(ChunkFunctionCall {
+                        name: None,
+                        arguments: Some(arguments),
+                    }),
+                }]),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+    }
+
+    /// Emits a trailing usage-only chunk.
+    async fn send_usage(&self, usage: Option<Usage>) -> bool {
+        let chunk = ChatCompletionChunk {
+            id: self.id.to_owned(),
+            object: "chat.completion.chunk".to_string(),
+            created: self.created,
+            model: self.model.to_owned(),
+            choices: Vec::new(),
+            usage,
+        };
+        self.send_chunk(&chunk, true).await
+    }
+
+    /// Emits an SSE error event carrying a plain error message.
+    async fn send_error(&self, message: &str) {
+        let _ = self
+            .tx
+            .send(Ok(Event::default().event("error").data(
+                serde_json::json!({"error":{"message":message}}).to_string(),
+            )))
+            .await;
+    }
+}
+
 /// Converts upstream events into streaming chat completion chunks.
 // Streaming events share ordering and tool-call state throughout this loop.
 #[allow(clippy::too_many_lines)]
@@ -521,6 +611,13 @@ async fn pump_chat_chunks(
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    let sink = ChatChunkSink {
+        tx: &tx,
+        id: &chunk_id,
+        created: now,
+        model: &model,
+        include_usage,
+    };
     let mut byte_stream = upstream.bytes_stream();
     let mut decoder = SseLineDecoder::default();
     let mut tool_calls: Vec<PendingToolCall> = Vec::new();
@@ -530,52 +627,33 @@ async fn pump_chat_chunks(
     while let Some(item) = byte_stream.next().await {
         match item {
             Ok(bytes) => {
-                let (events, decode_error) = match decoder.push_chunk(&bytes) {
-                    Ok(events) => (events, None),
-                    Err((events, error)) => (events, Some(error)),
-                };
+                let (events, decode_error) = decode_chunk(&mut decoder, &bytes);
                 for ev in events {
                     match ev {
                         CodexParsedEvent::TextDelta(delta) => {
-                            let chunk = ChatCompletionChunk {
-                                id: chunk_id.clone(),
-                                object: "chat.completion.chunk".to_string(),
-                                created: now,
-                                model: model.clone(),
-                                choices: vec![ChunkChoice {
-                                    index: 0,
-                                    delta: ChunkDelta {
+                            if !sink
+                                .send_delta(
+                                    ChunkDelta {
                                         content: Some(delta),
                                         ..Default::default()
                                     },
-                                    finish_reason: None,
-                                }],
-                                usage: None,
-                            };
-                            if let Ok(data) = serialize_chat_chunk(&chunk, include_usage)
-                                && tx.send(Ok(Event::default().data(data))).await.is_err()
+                                    None,
+                                )
+                                .await
                             {
                                 return;
                             }
                         }
                         CodexParsedEvent::ReasoningDelta(delta) => {
-                            let chunk = ChatCompletionChunk {
-                                id: chunk_id.clone(),
-                                object: "chat.completion.chunk".to_string(),
-                                created: now,
-                                model: model.clone(),
-                                choices: vec![ChunkChoice {
-                                    index: 0,
-                                    delta: ChunkDelta {
+                            if !sink
+                                .send_delta(
+                                    ChunkDelta {
                                         reasoning_content: Some(delta),
                                         ..Default::default()
                                     },
-                                    finish_reason: None,
-                                }],
-                                usage: None,
-                            };
-                            if let Ok(data) = serialize_chat_chunk(&chunk, include_usage)
-                                && tx.send(Ok(Event::default().data(data))).await.is_err()
+                                    None,
+                                )
+                                .await
                             {
                                 return;
                             }
@@ -593,14 +671,9 @@ async fn pump_chat_chunks(
                                 arguments: String::new(),
                                 streamed_len: 0,
                             });
-                            let chunk = ChatCompletionChunk {
-                                id: chunk_id.clone(),
-                                object: "chat.completion.chunk".to_string(),
-                                created: now,
-                                model: model.clone(),
-                                choices: vec![ChunkChoice {
-                                    index: 0,
-                                    delta: ChunkDelta {
+                            if !sink
+                                .send_delta(
+                                    ChunkDelta {
                                         tool_calls: Some(vec![ChunkToolCall {
                                             index: chunk_tool_index(index),
                                             id: Some(call_id),
@@ -613,12 +686,9 @@ async fn pump_chat_chunks(
                                         }]),
                                         ..Default::default()
                                     },
-                                    finish_reason: None,
-                                }],
-                                usage: None,
-                            };
-                            if let Ok(data) = serialize_chat_chunk(&chunk, include_usage)
-                                && tx.send(Ok(Event::default().data(data))).await.is_err()
+                                    None,
+                                )
+                                .await
                             {
                                 return;
                             }
@@ -628,40 +698,15 @@ async fn pump_chat_chunks(
                                 .iter()
                                 .position(|call| call.matches(key.as_deref()))
                             else {
-                                let _ = tx.send(Ok(Event::default().event("error").data("{\"error\":{\"message\":\"Codex emitted an unmatched tool event\"}}"))).await;
+                                sink.send_error("Codex emitted an unmatched tool event")
+                                    .await;
                                 return;
                             };
                             if let Some(call) = tool_calls.get_mut(index) {
                                 call.arguments.push_str(&delta);
                                 call.streamed_len = call.streamed_len.saturating_add(delta.len());
                             }
-                            let chunk = ChatCompletionChunk {
-                                id: chunk_id.clone(),
-                                object: "chat.completion.chunk".to_string(),
-                                created: now,
-                                model: model.clone(),
-                                choices: vec![ChunkChoice {
-                                    index: 0,
-                                    delta: ChunkDelta {
-                                        tool_calls: Some(vec![ChunkToolCall {
-                                            index: chunk_tool_index(index),
-                                            id: None,
-                                            r#type: None,
-                                            thought_signature: None,
-                                            function: Some(ChunkFunctionCall {
-                                                name: None,
-                                                arguments: Some(delta),
-                                            }),
-                                        }]),
-                                        ..Default::default()
-                                    },
-                                    finish_reason: None,
-                                }],
-                                usage: None,
-                            };
-                            if let Ok(data) = serialize_chat_chunk(&chunk, include_usage)
-                                && tx.send(Ok(Event::default().data(data))).await.is_err()
-                            {
+                            if !sink.send_tool_args(index, delta).await {
                                 return;
                             }
                         }
@@ -670,14 +715,16 @@ async fn pump_chat_chunks(
                                 .iter()
                                 .position(|call| call.matches(key.as_deref()))
                             else {
-                                let _ = tx.send(Ok(Event::default().event("error").data("{\"error\":{\"message\":\"Codex emitted an unmatched tool event\"}}"))).await;
+                                sink.send_error("Codex emitted an unmatched tool event")
+                                    .await;
                                 return;
                             };
                             let Some(call) = tool_calls.get_mut(index) else {
                                 continue;
                             };
                             let Some(suffix) = arguments.strip_prefix(&call.arguments) else {
-                                let _ = tx.send(Ok(Event::default().event("error").data("{\"error\":{\"message\":\"Codex tool arguments changed after streaming\"}}"))).await;
+                                sink.send_error("Codex tool arguments changed after streaming")
+                                    .await;
                                 return;
                             };
                             let suffix = suffix.to_owned();
@@ -686,33 +733,7 @@ async fn pump_chat_chunks(
                                 continue;
                             }
                             call.streamed_len = arguments.len();
-                            let chunk = ChatCompletionChunk {
-                                id: chunk_id.clone(),
-                                object: "chat.completion.chunk".to_string(),
-                                created: now,
-                                model: model.clone(),
-                                choices: vec![ChunkChoice {
-                                    index: 0,
-                                    delta: ChunkDelta {
-                                        tool_calls: Some(vec![ChunkToolCall {
-                                            index: chunk_tool_index(index),
-                                            id: None,
-                                            r#type: None,
-                                            thought_signature: None,
-                                            function: Some(ChunkFunctionCall {
-                                                name: None,
-                                                arguments: Some(suffix),
-                                            }),
-                                        }]),
-                                        ..Default::default()
-                                    },
-                                    finish_reason: None,
-                                }],
-                                usage: None,
-                            };
-                            if let Ok(data) = serialize_chat_chunk(&chunk, include_usage)
-                                && tx.send(Ok(Event::default().data(data))).await.is_err()
-                            {
+                            if !sink.send_tool_args(index, suffix).await {
                                 return;
                             }
                         }
@@ -737,21 +758,7 @@ async fn pump_chat_chunks(
                                 reason = "tool_calls".to_string();
                             }
                             has_emitted_finish = true;
-                            let chunk = ChatCompletionChunk {
-                                id: chunk_id.clone(),
-                                object: "chat.completion.chunk".to_string(),
-                                created: now,
-                                model: model.clone(),
-                                choices: vec![ChunkChoice {
-                                    index: 0,
-                                    delta: ChunkDelta::default(),
-                                    finish_reason: Some(reason),
-                                }],
-                                usage: None,
-                            };
-                            if let Ok(data) = serialize_chat_chunk(&chunk, include_usage)
-                                && tx.send(Ok(Event::default().data(data))).await.is_err()
-                            {
+                            if !sink.send_delta(ChunkDelta::default(), Some(reason)).await {
                                 return;
                             }
                         }
@@ -767,11 +774,7 @@ async fn pump_chat_chunks(
                     }
                 }
                 if let Some(message) = decode_error {
-                    let _ = tx
-                        .send(Ok(Event::default().event("error").data(
-                            serde_json::json!({"error":{"message":message}}).to_string(),
-                        )))
-                        .await;
+                    sink.send_error(message).await;
                     return;
                 }
             }
@@ -783,28 +786,13 @@ async fn pump_chat_chunks(
     }
 
     if !has_emitted_finish {
-        let _ = tx
-            .send(Ok(Event::default().event("error").data(
-                "{\"error\":{\"message\":\"Codex stream ended without a terminal response\"}}",
-            )))
+        sink.send_error("Codex stream ended without a terminal response")
             .await;
         return;
     }
 
-    if include_usage {
-        let chunk = ChatCompletionChunk {
-            id: chunk_id,
-            object: "chat.completion.chunk".to_string(),
-            created: now,
-            model,
-            choices: Vec::new(),
-            usage,
-        };
-        if let Ok(data) = serialize_chat_chunk(&chunk, true)
-            && tx.send(Ok(Event::default().data(data))).await.is_err()
-        {
-            return;
-        }
+    if include_usage && !sink.send_usage(usage).await {
+        return;
     }
 
     let _ = tx.send(Ok(Event::default().data("[DONE]"))).await;

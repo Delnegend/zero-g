@@ -5,6 +5,31 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
+/// Updates a virtual key's revocation timestamp when its current state differs.
+async fn set_revoked(store: SettingsStore, id: String, revoked: bool) -> Response {
+    let result = transaction_with_retry!(store.database, |mut tx| {
+        let Some(mut row) = VirtualKey::filter_by_id(id.as_str())
+            .first()
+            .exec(&mut tx)
+            .await?
+        else {
+            return Ok(false);
+        };
+        if row.revoked_at.is_some() == revoked {
+            return Ok(false);
+        }
+        let revoked_at = revoked.then(super::unix_now);
+        toasty::update!(row { revoked_at }).exec(&mut tx).await?;
+        tx.commit().await?;
+        Ok(true)
+    });
+    match result {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => StatusCode::NOT_FOUND.into_response(),
+        Err(err) => internal_error(&err.to_string()),
+    }
+}
+
 /// Revokes a virtual key by ID while retaining its metadata.
 #[utoipa::path(post, path = "/api/keys/{id}/revoke", operation_id = "revokeKey",
     params(("id" = String, Path, description = "Virtual key ID")),
@@ -14,30 +39,7 @@ pub(in crate::server) async fn revoke_key(
     State(store): State<SettingsStore>,
     Path(id): Path<String>,
 ) -> Response {
-    let result = transaction_with_retry!(store.database, |mut tx| {
-        let Some(mut row) = VirtualKey::filter_by_id(id.as_str())
-            .first()
-            .exec(&mut tx)
-            .await?
-        else {
-            return Ok(false);
-        };
-        if row.revoked_at.is_some() {
-            return Ok(false);
-        }
-        toasty::update!(row {
-            revoked_at: Some(super::unix_now())
-        })
-        .exec(&mut tx)
-        .await?;
-        tx.commit().await?;
-        Ok(true)
-    });
-    match result {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => StatusCode::NOT_FOUND.into_response(),
-        Err(err) => internal_error(&err.to_string()),
-    }
+    set_revoked(store, id, true).await
 }
 
 /// Restores a revoked virtual key by ID.
@@ -49,26 +51,5 @@ pub(in crate::server) async fn unrevoke_key(
     State(store): State<SettingsStore>,
     Path(id): Path<String>,
 ) -> Response {
-    let result = transaction_with_retry!(store.database, |mut tx| {
-        let Some(mut row) = VirtualKey::filter_by_id(id.as_str())
-            .first()
-            .exec(&mut tx)
-            .await?
-        else {
-            return Ok(false);
-        };
-        if row.revoked_at.is_none() {
-            return Ok(false);
-        }
-        toasty::update!(row { revoked_at: None })
-            .exec(&mut tx)
-            .await?;
-        tx.commit().await?;
-        Ok(true)
-    });
-    match result {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => StatusCode::NOT_FOUND.into_response(),
-        Err(err) => internal_error(&err.to_string()),
-    }
+    set_revoked(store, id, false).await
 }
