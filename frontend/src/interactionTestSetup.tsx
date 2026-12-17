@@ -1,4 +1,3 @@
-import { afterEach } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 Object.defineProperty(globalThis, "scrollTo", {
@@ -88,8 +87,6 @@ export function resetInteractionTest() {
   globalThis.fetch = originalFetch;
   document.body.innerHTML = "";
 }
-
-afterEach(resetInteractionTest);
 
 export function mount(element: React.ReactNode) {
   const client = new QueryClient({

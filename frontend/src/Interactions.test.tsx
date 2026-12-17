@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   waitFor,
@@ -8,12 +8,15 @@ import {
   ProviderForm,
   TooltipProvider,
   mount,
+  resetInteractionTest,
 } from "./interactionTestSetup";
 import "./SettingsInteractions.cases";
 import "./CredentialInteractions.cases";
 import "./KeyInteractions.cases";
 import "./ObservabilityInteractions.cases";
 import "./CatalogInteractions.cases";
+
+afterEach(resetInteractionTest);
 
 test("built-in provider names remain visible without an extra label", async () => {
   globalThis.fetch = (async () =>
