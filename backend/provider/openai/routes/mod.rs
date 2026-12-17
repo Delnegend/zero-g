@@ -129,6 +129,20 @@ async fn inference(
     if let Err(response) = check_model(&body, &permissions) {
         return response.into_response();
     }
+    if matches!(upstream, Upstream::Codev)
+        && path == "responses"
+        && crate::provider::codev::needs_chat_fallback(&body)
+    {
+        return crate::provider::codev::responses_via_chat(
+            &state.settings,
+            &provider,
+            query.as_deref(),
+            &headers,
+            body,
+            identity,
+        )
+        .await;
+    }
     let original_body = body.clone();
     let (body, injected) = if path == "chat/completions" {
         openai::inject_stream_usage(body, permissions.has_token_limit)

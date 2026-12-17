@@ -185,7 +185,7 @@ fn flatten_output_parts(parts: &[Value]) -> String {
     lines.join("\n")
 }
 
-/// Rewrites chat-style `text` content parts to Responses `input_text` or `output_text`.
+/// Rewrites chat-style `text` and `refusal` parts and removes `unknown` placeholders.
 fn normalize_message(item: &mut Map<String, Value>) -> bool {
     let Some(role) = item.get("role").and_then(Value::as_str) else {
         return false;
@@ -200,13 +200,36 @@ fn normalize_message(item: &mut Map<String, Value>) -> bool {
     };
 
     let mut changed = false;
+    let before_len = parts.len();
+    parts.retain(|part| part.get("type").and_then(Value::as_str) != Some("unknown"));
+    if parts.len() != before_len {
+        changed = true;
+    }
+
     for part in parts.iter_mut().filter_map(Value::as_object_mut) {
-        if part.get("type").and_then(Value::as_str) == Some("text")
-            && part.get("text").is_some_and(Value::is_string)
-        {
-            part.insert("type".into(), Value::String(target_type.into()));
-            changed = true;
+        match part.get("type").and_then(Value::as_str) {
+            Some("text") if part.get("text").is_some_and(Value::is_string) => {
+                part.insert("type".into(), Value::String(target_type.into()));
+                changed = true;
+            }
+            Some("refusal") => {
+                let text = part
+                    .remove("refusal")
+                    .and_then(|value| value.as_str().map(str::to_owned))
+                    .unwrap_or_default();
+                part.insert("type".into(), Value::String(target_type.into()));
+                part.insert("text".into(), Value::String(text));
+                changed = true;
+            }
+            _ => {}
         }
+    }
+
+    if changed && parts.is_empty() {
+        let mut fallback = Map::new();
+        fallback.insert("type".into(), Value::String(target_type.into()));
+        fallback.insert("text".into(), Value::String(" ".into()));
+        parts.push(Value::Object(fallback));
     }
     changed
 }
@@ -311,21 +334,35 @@ mod tests {
         assert_eq!(request["input"][4]["output"], "{\"ok\":true}");
     }
 
-    /// Chat-style `text` message content parts become Responses `input_text` / `output_text`.
+    /// Chat-style `text`, `refusal`, and `unknown` message parts are normalized for `CoDev`.
     #[test]
     fn rewrites_chat_text_parts_in_messages() {
         let original = json!({
             "model": "zai-org/GLM-5.3-Flash",
             "input": [
-                {"role": "user", "content": [{"type": "text", "text": "hi"}]},
-                {"type": "message", "role": "assistant", "content": [{"type": "text", "text": "hello"}]}
+                {"role": "user", "content": [{"type": "text", "text": "hi"}, {"type": "unknown"}]},
+                {"type": "message", "role": "assistant", "content": [{"type": "text", "text": "hello"}, {"type": "refusal", "refusal": "cannot do that"}]},
+                {"role": "user", "content": [{"type": "unknown"}]}
             ]
         });
         let normalized = normalize(Bytes::from(original.to_string()));
         assert_eq!(normalize(normalized.clone()), normalized);
         let request: Value = serde_json::from_slice(&normalized).unwrap();
-        assert_eq!(request["input"][0]["content"][0]["type"], "input_text");
-        assert_eq!(request["input"][1]["content"][0]["type"], "output_text");
+        assert_eq!(
+            request["input"][0]["content"],
+            json!([{"type": "input_text", "text": "hi"}])
+        );
+        assert_eq!(
+            request["input"][1]["content"],
+            json!([
+                {"type": "output_text", "text": "hello"},
+                {"type": "output_text", "text": "cannot do that"}
+            ])
+        );
+        assert_eq!(
+            request["input"][2]["content"],
+            json!([{"type": "input_text", "text": " "}])
+        );
     }
 
     /// Already-valid payloads and unusable items retain their original bytes.

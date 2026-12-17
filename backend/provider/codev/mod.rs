@@ -1,5 +1,7 @@
 /// SSO sign-in and gateway key provisioning.
 mod auth;
+/// Chat-completions fallback for multimodal Responses requests.
+mod chat_fallback;
 /// Dashboard sign-in routes.
 pub(crate) mod dashboard_login;
 /// Model sizes and prices.
@@ -9,6 +11,7 @@ mod responses;
 /// Usage recorded from gateway responses.
 pub(crate) mod usage;
 
+pub(crate) use chat_fallback::{handle as responses_via_chat, needs_chat_fallback};
 pub(crate) use models::catalog_info;
 
 use axum::Router;
