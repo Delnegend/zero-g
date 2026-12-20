@@ -7,7 +7,7 @@ ecosystem = "crates.io"
 vulnerability.ignore = true
 reason = "Only present through Toasty's disabled MySQL driver; checked by just check-dependencies."
 
-# Review by 2026-12-19. Zero-G verifies OIDC signatures using public keys;
+# Review by 2027-01-19. Zero-G verifies OIDC signatures using public keys;
 # it does not use this dependency for RSA private-key operations.
 # openidconnect 4.1.0, the newest release, still requires rsa ^0.9.
 [[PackageOverrides]]
@@ -15,14 +15,14 @@ name = "rsa"
 version = "0.9.10"
 ecosystem = "crates.io"
 vulnerability.ignore = true
-effectiveUntil = 2026-12-19
+effectiveUntil = 2027-01-19
 reason = "RUSTSEC-2023-0071 concerns private-key timing; OIDC verifies public signatures."
 
 # Upstream dependencies (openidconnect/oauth2 and turso/toasty) still require chrono.
 [[PackageOverrides]]
 name = "chrono"
-version = "0.4.45"
+version = "0.4.46"
 ecosystem = "crates.io"
 vulnerability.ignore = true
-effectiveUntil = 2026-12-19
+effectiveUntil = 2027-01-19
 reason = "RUSTSEC-2026-0543 (unmaintained); direct chrono use was removed, remaining only via openidconnect and turso."
