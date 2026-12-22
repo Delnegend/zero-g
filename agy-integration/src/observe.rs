@@ -2,8 +2,8 @@
 //!
 //! agy runs it after each model invocation and passes an event on stdin. The command finds the
 //! model response in the conversation transcript and posts it to Zero-G. It is best effort: any
-//! problem means the observation is skipped, and the caller prints `{}` either way so the hook
-//! can never interrupt agy.
+//! problem means the observation is skipped and the hook still succeeds. Only a post that fails
+//! is reported, as a warning for agy to show, so that lost records do not go unnoticed.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
@@ -23,6 +23,9 @@ const MAX_INPUT: u64 = 1024 * 1024;
 const MAX_TRANSCRIPT: u64 = 2 * 1024 * 1024;
 /// Longest the post may take.
 const POST_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// File in the cache directory naming the conversation that was last warned.
+const WARNED: &str = "observe-warned";
 
 /// The fields of the hook event that matter.
 struct Event {
@@ -154,9 +157,22 @@ fn observation(event: &Event, record: &Value) -> Value {
     })
 }
 
-/// Read the event from stdin, find its record and post it. Every failure is a silent skip.
-pub(crate) async fn collect(settings: Option<&Settings>) {
-    let Some(settings) = settings else { return };
+/// Whether to warn about a failed post: once per conversation until a post succeeds again, as
+/// the hook runs after every model invocation.
+fn first_warning(cache_dir: &Path, conversation: &str) -> bool {
+    let marker = cache_dir.join(WARNED);
+    if std::fs::read_to_string(&marker).is_ok_and(|warned| warned == conversation) {
+        return false;
+    }
+    // A marker that cannot be written only means the warning repeats.
+    let _ = std::fs::create_dir_all(cache_dir).and_then(|()| std::fs::write(marker, conversation));
+    true
+}
+
+/// Read the event from stdin, find its record and post it. Returns a warning if the post failed;
+/// every other problem is a silent skip.
+pub(crate) async fn collect(settings: Option<&Settings>) -> Option<String> {
+    let settings = settings?;
     let mut input = Vec::new();
     if tokio::io::stdin()
         .take(MAX_INPUT.saturating_add(1))
@@ -165,23 +181,22 @@ pub(crate) async fn collect(settings: Option<&Settings>) {
         .is_err()
         || u64::try_from(input.len()).is_ok_and(|len| len > MAX_INPUT)
     {
-        return;
+        return None;
     }
-    let Some(event) = serde_json::from_slice::<Value>(&input)
+    let event = serde_json::from_slice::<Value>(&input)
         .ok()
         .as_ref()
-        .and_then(Event::parse)
-    else {
-        return;
-    };
-    let Some(data) = transcript_root().and_then(|root| read_tail(&event.transcript, &root)) else {
-        return;
-    };
-    let Some(record) = find_record(&data, event.start) else {
-        return;
-    };
+        .and_then(Event::parse)?;
+    let data = transcript_root().and_then(|root| read_tail(&event.transcript, &root))?;
+    let record = find_record(&data, event.start)?;
     let body = observation(&event, &record);
-    let _ = gateway::post(settings, "/v1/agy/observations", &body, POST_TIMEOUT).await;
+    match gateway::post(settings, "/v1/agy/observations", &body, POST_TIMEOUT).await {
+        Ok(()) => {
+            let _ = std::fs::remove_file(settings.cache_dir.join(WARNED));
+            None
+        }
+        Err(message) => first_warning(&settings.cache_dir, &event.conversation).then_some(message),
+    }
 }
 
 #[cfg(test)]

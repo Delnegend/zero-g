@@ -113,10 +113,20 @@ async fn execute(action: Action) -> ExitCode {
             }
         }
         Action::Observe(config) => {
-            // A hook must stay silent and succeed, whatever goes wrong.
+            // A hook must succeed, whatever goes wrong.
             let settings = config::load(config.as_deref()).ok();
-            let _ = tokio::time::timeout(OBSERVE_BUDGET, observe::collect(settings.as_ref())).await;
-            println!("{{}}");
+            let warning = tokio::time::timeout(OBSERVE_BUDGET, observe::collect(settings.as_ref()))
+                .await
+                .ok()
+                .flatten();
+            let output = warning.map_or_else(
+                || serde_json::json!({}),
+                |message| {
+                    let text = format!("zero-g-agy-integration: {message}");
+                    serde_json::json!({"injectSteps": [{"errorMessage": {"userMessage": text}}]})
+                },
+            );
+            println!("{output}");
             ExitCode::SUCCESS
         }
     }

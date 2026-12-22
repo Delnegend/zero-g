@@ -73,7 +73,7 @@ fn settings(url: &str) -> Vec<(&str, &str)> {
     vec![("ZERO_G_URL", url), ("ZERO_G_VIRTUAL_KEY", "zg-test")]
 }
 
-/// The hook always prints an empty JSON object and succeeds.
+/// Nothing to report: the hook prints an empty JSON object and succeeds.
 fn assert_quiet_success(output: &Output) {
     assert!(output.status.success());
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "{}");
@@ -186,14 +186,39 @@ fn bad_events_and_missing_settings_still_succeed_quietly() {
     assert!(seen.lock().unwrap().is_empty());
 }
 
+/// The warning in the hook's output, after checking the hook succeeded.
+fn warning(output: &Output) -> Option<String> {
+    assert!(output.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    value["injectSteps"][0]["errorMessage"]["userMessage"]
+        .as_str()
+        .map(str::to_owned)
+}
+
 #[test]
-fn an_unreachable_or_refusing_gateway_never_fails_the_hook() {
-    let home = tempfile::tempdir().unwrap();
-    let path = write_transcript(home.path(), &transcript());
+fn an_unreachable_or_refusing_gateway_warns_without_failing_the_hook() {
     let (refusing, _seen) = gateway(500);
     for url in ["http://127.0.0.1:1", refusing.as_str()] {
-        assert_quiet_success(&observe(home.path(), &event(&path), &settings(url)));
+        let home = tempfile::tempdir().unwrap();
+        let path = write_transcript(home.path(), &transcript());
+        let output = observe(home.path(), &event(&path), &settings(url));
+        let message = warning(&output).unwrap();
+        assert!(message.contains("Zero-G did not accept the report"));
+        assert!(!message.contains("zg-test"));
     }
+}
+
+#[test]
+fn a_conversation_is_warned_once_until_a_post_succeeds() {
+    let home = tempfile::tempdir().unwrap();
+    let path = write_transcript(home.path(), &transcript());
+    let (working, _seen) = gateway(200);
+    let down = settings("http://127.0.0.1:1");
+    let run = |env: &[(&str, &str)]| warning(&observe(home.path(), &event(&path), env));
+    assert!(run(&down).is_some());
+    assert!(run(&down).is_none());
+    assert!(run(&settings(&working)).is_none());
+    assert!(run(&down).is_some());
 }
 
 #[test]
