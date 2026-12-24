@@ -5087,7 +5087,7 @@ dependencies = [
 
 [[package]]
 name = "zero-g"
-version = "1.15.0"
+version = "1.15.1"
 dependencies = [
  "axum",
  "axum-auth-gate",
@@ -5127,7 +5127,7 @@ dependencies = [
 
 [[package]]
 name = "zero-g-agy-integration"
-version = "1.15.0"
+version = "1.15.1"
 dependencies = [
  "libc",
  "reqwest",
