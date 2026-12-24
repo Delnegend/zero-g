@@ -6,7 +6,7 @@
 
 [![CI](https://badgers.space/github/checks/Delnegend/zero-g/main?corner_radius=0&label=build)](https://github.com/Delnegend/zero-g/actions)
 [![Release](https://badgers.space/github/release/Delnegend/zero-g?corner_radius=0&color=ea7233)](https://github.com/Delnegend/zero-g/releases)
-[![License](https://badgers.space/badge/license/MIT%20%7C%20Apache-2.0/007ec6?corner_radius=0)](LICENSE-MIT)
+[![License](https://badgers.space/badge/license/MIT%20%7C%20Apache-2.0/007ec6?corner_radius=0)](LICENSE)
 
 </div>
 
@@ -50,4 +50,4 @@ curl -H "Authorization: Bearer $ZERO_G_VIRTUAL_KEY" http://127.0.0.1:8080/v1/mod
 
 ## License
 
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+Dual-licensed under [MIT or Apache-2.0](LICENSE), at your option.
