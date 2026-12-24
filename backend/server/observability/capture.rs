@@ -99,6 +99,12 @@ pub(in crate::server) async fn capture(
                 .next()
                 .is_some_and(|value| value.trim().eq_ignore_ascii_case("text/event-stream"))
         });
+    // Hyper stops polling a sized body after its last byte, so end-of-stream never arrives.
+    let expected_len = response
+        .headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
     let (parts, body) = response.into_parts();
     let stream = FinalizeStream {
         inner: Box::pin(body.into_data_stream()),
@@ -206,6 +212,8 @@ pub(in crate::server) async fn capture(
             ..StreamUsage::default()
         },
         failed: false,
+        expected_len,
+        sent: 0,
     };
     Response::from_parts(parts, Body::from_stream(stream))
 }
@@ -227,6 +235,10 @@ struct FinalizeStream<S> {
     stream_usage: StreamUsage,
     /// A stream error makes the response incomplete even if EOF follows.
     failed: bool,
+    /// Declared `Content-Length`, if any.
+    expected_len: Option<u64>,
+    /// Response bytes passed on so far, including any beyond the capture limit.
+    sent: u64,
 }
 impl<S, E> futures_util::Stream for FinalizeStream<S>
 where
@@ -238,6 +250,11 @@ where
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
         let result = self.inner.as_mut().poll_next(cx);
+        if let std::task::Poll::Ready(Some(Ok(bytes))) = &result {
+            self.sent = self
+                .sent
+                .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        }
         match &result {
             std::task::Poll::Ready(Some(Ok(bytes))) if self.capture_body => {
                 let remaining = RESPONSE_CAPTURE_LIMIT.saturating_sub(self.captured.len());
@@ -268,9 +285,11 @@ impl<S> Drop for FinalizeStream<S> {
     fn drop(&mut self) {
         if let Some(finish) = self.finish.take() {
             let stream_usage = self.stream_usage.finish();
+            // Every declared byte went out, so the client got the whole reply.
+            let completed = !self.failed && self.expected_len == Some(self.sent);
             finish(
                 std::mem::take(&mut self.captured),
-                false,
+                completed,
                 self.failed,
                 stream_usage,
             );
@@ -354,7 +373,9 @@ fn usage(body: &str) -> (Option<i64>, Option<i64>) {
             let value = json
                 .get("usage")
                 .or_else(|| json.pointer("/response/usage"))
-                .or_else(|| json.pointer("/message/usage"));
+                .or_else(|| json.pointer("/message/usage"))
+                // Anthropic token counting replies with a bare `{"input_tokens": n}`.
+                .or_else(|| json.get("input_tokens").is_some().then_some(&json));
             if let Some(value) = value {
                 let count = |field| value.get(field).and_then(Value::as_i64);
                 // Anthropic reports cache reads and writes outside `input_tokens`.
@@ -881,6 +902,122 @@ mod tests {
         assert_eq!(body["error"]["code"], "body_incomplete");
     }
 
+    /// Over a real socket, a sized reply is logged as complete once every declared byte is
+    /// sent, and as 499 when the client hangs up first. Hyper stops polling a body once its
+    /// `Content-Length` bytes are written, so the end-of-stream signal never comes.
+    #[allow(clippy::too_many_lines)]
+    #[tokio::test]
+    async fn capture_logs_sized_replies_over_socket_by_bytes_sent() {
+        let path =
+            std::env::temp_dir().join(format!("zero-g-sized-test-{}.db", uuid::Uuid::new_v4()));
+        let database = Database::open(path.to_str().unwrap()).await.unwrap();
+        let reply = r#"{"input_tokens":1356}"#;
+        let app = Router::new()
+            .route(
+                "/v1/messages/count_tokens",
+                post(move || async move {
+                    // Same shape as a forwarded upstream reply: streamed body, upstream size.
+                    let chunk = futures_util::stream::once(async move {
+                        Ok::<_, std::convert::Infallible>(Bytes::from_static(reply.as_bytes()))
+                    });
+                    Response::builder()
+                        .header(axum::http::header::CONTENT_TYPE, "application/json")
+                        .header(axum::http::header::CONTENT_LENGTH, reply.len())
+                        .body(Body::from_stream(chunk))
+                        .unwrap()
+                }),
+            )
+            .route(
+                "/cut",
+                post(move || async move {
+                    // Declares twice what it sends, then stalls until the client gives up.
+                    let chunk = futures_util::stream::once(async move {
+                        Ok::<_, std::convert::Infallible>(Bytes::from_static(reply.as_bytes()))
+                    })
+                    .chain(futures_util::stream::pending());
+                    Response::builder()
+                        .header(axum::http::header::CONTENT_TYPE, "application/json")
+                        .header(axum::http::header::CONTENT_LENGTH, reply.len() * 2)
+                        .body(Body::from_stream(chunk))
+                        .unwrap()
+                }),
+            )
+            .route_layer(middleware::from_fn(
+                |request: Request, next: Next| async move {
+                    request
+                        .extensions()
+                        .get::<RequestIdentity>()
+                        .unwrap()
+                        .set_virtual_key("test", "test");
+                    next.run(request).await
+                },
+            ))
+            .route_layer(middleware::from_fn_with_state(database.clone(), capture))
+            .route("/api/logs", get(super::super::logs))
+            .with_state(database.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(axum::serve(listener, app.clone()).into_future());
+
+        let client = reqwest::Client::new();
+        let request_body = r#"{"model":"claude-opus-5-5","messages":[]}"#;
+        let response = client
+            .post(format!("http://{address}/v1/messages/count_tokens"))
+            .body(request_body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.text().await.unwrap(), reply);
+        let mut response = client
+            .post(format!("http://{address}/cut"))
+            .body(request_body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.chunk().await.unwrap().unwrap(), reply);
+        // Dropping the client closes its connection mid-reply.
+        drop(response);
+        drop(client);
+
+        let logs = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let response = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .uri("/api/logs")
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                let dashboard: Value = serde_json::from_slice(&bytes).unwrap();
+                if dashboard["logs"].as_array().unwrap().len() == 2 {
+                    break dashboard["logs"].as_array().unwrap().clone();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("both request logs must be persisted");
+        for (route, status) in [("/v1/messages/count_tokens", 200), ("/cut", 499)] {
+            let id = logs.iter().find(|log| log["path"] == route).unwrap()["id"]
+                .as_i64()
+                .unwrap();
+            let log = super::super::logs::detail(&database, id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(log.status, status, "{route}");
+            assert_eq!(log.input_tokens, Some(1356), "{route}");
+        }
+        server.abort();
+        drop(database);
+        std::fs::remove_file(path).unwrap();
+    }
+
     /// Failure detection handles fragmented events without treating normal text as errors.
     #[test]
     fn detects_fragmented_stream_failures() {
@@ -919,6 +1056,7 @@ mod tests {
             "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":42}}\n\n",
         );
         assert_eq!(usage(anthropic), (Some(123), Some(42)));
+        assert_eq!(usage(r#"{"input_tokens":1356}"#), (Some(1356), None));
         let mut stream = StreamUsage::default();
         stream.push(anthropic.as_bytes());
         assert_eq!(stream.finish().0, (Some(123), Some(42)));
