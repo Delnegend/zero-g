@@ -262,13 +262,7 @@ async fn create_provider(
                 .into_response();
         }
     };
-    let keyless = if input.kind == "chatjimmy" {
-        true
-    } else if input.kind == "openai" {
-        input.keyless
-    } else {
-        false
-    };
+    let keyless = input.kind == "chatjimmy" || (input.kind == "openai" && input.keyless);
     if let Err(e) = validate(&id, &name, &input.kind, &input.base_url) {
         return (StatusCode::BAD_REQUEST, e).into_response();
     }
@@ -366,13 +360,8 @@ async fn update_provider(
         if let Err(e) = validate(&id, &name, &row.kind, &base_url) {
             return Ok(Err((StatusCode::BAD_REQUEST, e)));
         }
-        let keyless = if row.kind == "chatjimmy" {
-            true
-        } else if row.kind == "openai" {
-            input.keyless.unwrap_or(row.keyless)
-        } else {
-            false
-        };
+        let keyless = row.kind == "chatjimmy"
+            || (row.kind == "openai" && input.keyless.unwrap_or(row.keyless));
         if duplicate(&rows, &id, &row.kind, &base_url) {
             return Ok(Err((
                 StatusCode::CONFLICT,
