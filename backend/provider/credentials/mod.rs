@@ -37,7 +37,8 @@ pub(crate) struct Credential {
     /// Provider-reported subscription plan, when available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) plan_type: Option<String>,
-    /// Unix seconds of the last quota report, for providers that receive pushed reports.
+    /// Unix seconds at which the quota numbers were last received, for providers that get them
+    /// from reports or replies rather than asking.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) updated_at: Option<i64>,
 }
@@ -185,6 +186,7 @@ async fn include_profiles(
             } else if kind == "claude" {
                 credential.plan_type =
                     crate::provider::claude::plan(store, provider_id, &credential.id).await;
+                credential.updated_at = crate::provider::claude::usage_updated_at(&credential.id);
             }
         }
     }

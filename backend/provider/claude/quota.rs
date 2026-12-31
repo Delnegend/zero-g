@@ -31,6 +31,8 @@ struct Latest {
     five_hour: Option<Seen>,
     /// The 7-day window.
     weekly: Option<Seen>,
+    /// Unix seconds at which a reply last reported either window.
+    updated_at: i64,
 }
 
 /// Latest reading per credential identifier.
@@ -68,7 +70,13 @@ pub(super) fn record(credential: &str, headers: &HeaderMap) {
     let entry = map.entry(credential.to_owned()).or_default();
     entry.five_hour = five_hour.or(entry.five_hour);
     entry.weekly = weekly.or(entry.weekly);
+    entry.updated_at = now();
     drop(map);
+}
+
+/// When a reply last reported this credential's usage, if one has since startup.
+pub(crate) fn updated_at(credential: &str) -> Option<i64> {
+    latest().get(credential).map(|reading| reading.updated_at)
 }
 
 /// Current Unix time in seconds.
@@ -189,6 +197,22 @@ mod tests {
     fn unseen_credential_is_an_error() {
         let error = fetch("never-used").unwrap_err();
         assert!(error.contains("No usage yet"), "{error}");
+        assert_eq!(updated_at("never-used"), None);
+    }
+
+    /// The card can say when the numbers were last read.
+    #[test]
+    fn records_when_usage_was_last_read() {
+        let before = now();
+        record(
+            "stamped",
+            &headers(&[
+                ("anthropic-ratelimit-unified-5h-utilization", "0.1"),
+                ("anthropic-ratelimit-unified-5h-reset", "4102444800"),
+            ]),
+        );
+        let stamp = updated_at("stamped").unwrap();
+        assert!(stamp >= before && stamp <= now());
     }
 
     /// A window whose reset time has passed is full again, with no reset time to show.
@@ -200,6 +224,7 @@ mod tests {
                 reset_at: 100,
             }),
             weekly: None,
+            updated_at: 0,
         };
         let shown = windows(snapshot(latest, 200).unwrap());
         assert_eq!(shown, [("5 hours".to_owned(), Some(100.0), None)]);

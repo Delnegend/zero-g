@@ -13,6 +13,7 @@ pub(crate) use profile::plan;
 pub(crate) mod passthrough;
 /// Subscription usage read from chat replies.
 mod quota;
+pub(crate) use quota::updated_at as usage_updated_at;
 /// Banked limit resets.
 mod resets;
 /// Anthropic HTTP transport and credential selection.

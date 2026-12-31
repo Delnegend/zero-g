@@ -664,7 +664,7 @@ export const Credential = zod
       .int()
       .nullish()
       .describe(
-        "Unix seconds of the last quota report, for providers that receive pushed reports.",
+        "Unix seconds at which the quota numbers were last received, for providers that get them\nfrom reports or replies rather than asking.",
       ),
     weight: zod.int().describe("Relative selection weight."),
   })
@@ -716,7 +716,7 @@ export const CredentialsResponse = zod
               .int()
               .nullish()
               .describe(
-                "Unix seconds of the last quota report, for providers that receive pushed reports.",
+                "Unix seconds at which the quota numbers were last received, for providers that get them\nfrom reports or replies rather than asking.",
               ),
             weight: zod.int().describe("Relative selection weight."),
           })

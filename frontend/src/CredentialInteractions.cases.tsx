@@ -658,6 +658,64 @@ test("Antigravity cards show when the quota was last reported and have no refres
   assert.equal(screen.queryByRole("button", { name: /Refresh usage/ }), null);
 });
 
+test("Claude cards keep their weight line and add when usage was last read, with no refresh button", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  globalThis.fetch = (async (url) => {
+    const path = String(url);
+    if (path.endsWith("/credentials"))
+      return Response.json({
+        credentials: [
+          {
+            id: "one",
+            name: "Seen",
+            weight: 1,
+            enabled: true,
+            connected: true,
+            updated_at: now - 5 * 60,
+          },
+          {
+            id: "two",
+            name: "Quiet",
+            weight: 2,
+            enabled: true,
+            connected: true,
+          },
+        ],
+      });
+    if (path.endsWith("/usage"))
+      return Response.json({ kind: "grouped_quota", groups: [] });
+    if (path.endsWith("/resets")) return Response.json({ credits: [] });
+    throw new Error(`Unexpected request: ${path}`);
+  }) as typeof fetch;
+  mount(
+    <CredentialsCard
+      provider={{
+        id: "claude",
+        name: "Claude Code",
+        kind: "claude",
+        base_url: "",
+        keyless: false,
+      }}
+      kind={{
+        value: "claude",
+        label: null,
+        api_key: false,
+        usage_refreshable: false,
+        oauth: true,
+        fixed_id: "claude",
+        fixed_name: "Claude Code",
+      }}
+      onLogin={() => {}}
+      loginBusy={false}
+    />,
+  );
+  await screen.findByText(
+    "Weight: 1 · Enabled · Connected · Last updated 5 minutes ago",
+  );
+  assert.ok(screen.getByText("Weight: 2 · Enabled · Connected"));
+  assert.equal(screen.queryByRole("button", { name: /Refresh usage/ }), null);
+});
+
 test("quota resets show a countdown and reveal the exact time", async () => {
   const reset = Math.floor(Date.now() / 1000) + 2 * 3600 + 45;
   globalThis.fetch = (async () =>

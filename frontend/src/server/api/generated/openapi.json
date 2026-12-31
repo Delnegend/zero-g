@@ -3144,7 +3144,7 @@
           "updated_at": {
             "type": ["integer", "null"],
             "format": "int64",
-            "description": "Unix seconds of the last quota report, for providers that receive pushed reports."
+            "description": "Unix seconds at which the quota numbers were last received, for providers that get them\nfrom reports or replies rather than asking."
           },
           "weight": {
             "type": "integer",

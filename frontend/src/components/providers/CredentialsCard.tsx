@@ -126,6 +126,12 @@ export function CredentialsCard({
                       Weight: {credential.weight} ·{" "}
                       {credential.enabled ? "Enabled" : "Disabled"} ·{" "}
                       {credential.connected ? "Connected" : "Not connected"}
+                      {credential.updated_at != null && (
+                        <>
+                          {" "}
+                          · <LastUpdated at={credential.updated_at} />
+                        </>
+                      )}
                     </>
                   )}
                 </p>
