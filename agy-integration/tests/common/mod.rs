@@ -47,6 +47,11 @@ impl Drop for Log {
 ///
 /// Its thread stops when the returned `Log` is dropped.
 pub(crate) fn gateway(status: u16) -> (String, Log) {
+    gateway_after(status, Duration::ZERO)
+}
+
+/// Like [`gateway`], but waits `delay` after reading each request before it answers.
+pub(crate) fn gateway_after(status: u16, delay: Duration) -> (String, Log) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -101,6 +106,7 @@ pub(crate) fn gateway(status: u16) -> (String, Log) {
                 authorization,
                 body: serde_json::from_str(&body).unwrap_or_default(),
             });
+            thread::sleep(delay);
             let _ = stream.write_all(
                 format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                     .as_bytes(),

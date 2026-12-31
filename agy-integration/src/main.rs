@@ -39,8 +39,9 @@ Settings (environment, or KEY=value lines in the settings file):
 The settings file defaults to ~/.config/zero-g/agy-integration.env.
 ";
 
-/// The longest `observe` may run, safely inside agy's 5 second hook timeout.
-const OBSERVE_BUDGET: Duration = Duration::from_secs(4);
+/// The longest `observe` may run: reading the event, then the post, with a little slack. Safely
+/// inside the 35 second hook timeout the docs ask agy for.
+const OBSERVE_BUDGET: Duration = Duration::from_secs(34);
 
 /// One of the two commands.
 enum Command {

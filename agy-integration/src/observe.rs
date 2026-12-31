@@ -21,8 +21,10 @@ use crate::{config::Settings, gateway};
 const MAX_INPUT: u64 = 1024 * 1024;
 /// How much of the end of the transcript is searched.
 const MAX_TRANSCRIPT: u64 = 2 * 1024 * 1024;
+/// Longest reading the event from stdin may take, so a pipe that never closes cannot hold the hook.
+const READ_TIMEOUT: Duration = Duration::from_secs(4);
 /// Longest the post may take.
-const POST_TIMEOUT: Duration = Duration::from_secs(2);
+const POST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// File in the cache directory naming the conversation that was last warned.
 const WARNED: &str = "observe-warned";
@@ -174,11 +176,14 @@ fn first_warning(cache_dir: &Path, conversation: &str) -> bool {
 pub(crate) async fn collect(settings: Option<&Settings>) -> Option<String> {
     let settings = settings?;
     let mut input = Vec::new();
-    if tokio::io::stdin()
-        .take(MAX_INPUT.saturating_add(1))
-        .read_to_end(&mut input)
-        .await
-        .is_err()
+    let read = tokio::time::timeout(
+        READ_TIMEOUT,
+        tokio::io::stdin()
+            .take(MAX_INPUT.saturating_add(1))
+            .read_to_end(&mut input),
+    )
+    .await;
+    if !read.is_ok_and(|read| read.is_ok())
         || u64::try_from(input.len()).is_ok_and(|len| len > MAX_INPUT)
     {
         return None;

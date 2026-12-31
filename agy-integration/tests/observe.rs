@@ -11,7 +11,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 mod common;
-use common::gateway;
+use common::{gateway, gateway_after};
 
 /// Where agy keeps transcripts, relative to `HOME`.
 const BRAIN: &str = ".gemini/antigravity-cli/brain";
@@ -241,4 +241,16 @@ fn a_stdin_that_never_closes_cannot_hold_the_hook_past_its_budget() {
     drop(held);
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "{}");
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// A gateway that takes a few seconds, as one behind a busy proxy can, still gets the record and
+/// the hook raises no warning.
+#[test]
+fn a_slow_gateway_still_receives_the_record() {
+    let home = tempfile::tempdir().unwrap();
+    let path = write_transcript(home.path(), &transcript());
+    let (url, seen) = gateway_after(200, Duration::from_secs(3));
+    let output = observe(home.path(), &event(&path), &settings(&url));
+    assert!(warning(&output).is_none());
+    assert_eq!(seen.lock().unwrap().len(), 1);
 }
