@@ -29,7 +29,8 @@ function ResetRow({
   disabled,
 }: {
   credit: ResetCredit;
-  onUse: () => void;
+  /** Missing when resets can only be spent elsewhere: the row then has no button. */
+  onUse?: () => void;
   disabled: boolean;
 }) {
   const expiresAt =
@@ -59,19 +60,24 @@ function ResetRow({
           {credit.note && <> · {credit.note}</>}
         </p>
       </div>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={!credit.usable || disabled}
-        onClick={onUse}
-      >
-        Reset now
-      </Button>
+      {onUse && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!credit.usable || disabled}
+          onClick={onUse}
+        >
+          Reset now
+        </Button>
+      )}
     </li>
   );
 }
 
-/** Banked resets for one credential, each with its expiry date and a button to spend it. */
+/**
+ * Banked resets for one credential, each with its expiry date and a button to spend it. When the
+ * provider says resets are spent elsewhere, they are only announced.
+ */
 export function CredentialResets({
   providerId,
   credentialId,
@@ -108,6 +114,7 @@ export function CredentialResets({
     );
   }
   const credits = resets.data?.credits ?? [];
+  const spendIn = resets.data?.spend_in;
   if (credits.length === 0) {
     return resets.data?.note ? (
       <p className="text-sm text-muted-foreground">{resets.data.note}</p>
@@ -135,16 +142,25 @@ export function CredentialResets({
       aria-label={`Resets for ${credentialName}`}
     >
       <h3 className="text-sm font-semibold">Limit resets</h3>
+      {spendIn && (
+        <p className="text-sm text-muted-foreground">
+          You have a limit reset available. Spend it in {spendIn}.
+        </p>
+      )}
       <ul className="space-y-3">
         {credits.map((credit) => (
           <ResetRow
             key={credit.id}
             credit={credit}
             disabled={redeem.isPending}
-            onUse={() => {
-              redeem.reset();
-              setTarget(credit);
-            }}
+            onUse={
+              spendIn
+                ? undefined
+                : () => {
+                    redeem.reset();
+                    setTarget(credit);
+                  }
+            }
           />
         ))}
       </ul>

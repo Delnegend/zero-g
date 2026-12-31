@@ -97,11 +97,11 @@ Prompts and responses are stored in full, so treat the dashboard as sensitive.
 
 ## Limit resets
 
-Anthropic sometimes gives a subscription a banked reset: one click refills its usage windows. Each reset has an expiry date, and an unused one is lost when that date passes. The credential card lists the resets an account holds under **Limit resets**, with the expiry date and a **Reset now** button. Codex accounts show their reset credits the same way.
+Anthropic sometimes gives a subscription a banked reset: one click refills its usage windows. Each reset has an expiry date, and an unused one is lost when that date passes. The credential card tells you when an account holds one, with its expiry date.
 
-Spending a reset cannot be undone, so the button asks first. Zero-G checks again with the provider right before it spends, and refuses a reset that has expired, was already used, or has nothing to refill yet (Anthropic keeps such a reset greyed out until the window it clears has been used).
+Zero-G does not spend Claude resets. Use the reset in Claude Code itself. Codex accounts keep their **Reset now** button.
 
-Anthropic does not document this feature. Zero-G sends the requests Claude Code sends. If the card says Anthropic does not offer resets to this account, the reason Anthropic gave is shown next to it.
+Anthropic does not document this list. Zero-G asks for it the way Claude Code does, whenever the credential card is opened. If the card says Anthropic does not offer resets to this account, the reason Anthropic gave is shown next to it.
 
 ## Troubleshooting
 

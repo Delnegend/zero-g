@@ -120,7 +120,7 @@ fn parse_credits(body: &Value, now: i64) -> ResetCredits {
         .collect();
     ResetCredits {
         credits,
-        note: None,
+        ..ResetCredits::default()
     }
 }
 

@@ -4255,7 +4255,7 @@
       "ResetCredits": {
         "type": "object",
         "description": "The resets an account holds.",
-        "required": ["credits", "note"],
+        "required": ["credits", "note", "spend_in"],
         "properties": {
           "credits": {
             "type": "array",
@@ -4267,6 +4267,10 @@
           "note": {
             "type": ["string", "null"],
             "description": "Why the provider offers none to this account, when it says."
+          },
+          "spend_in": {
+            "type": ["string", "null"],
+            "description": "Where to spend them when Zero-G cannot, such as the provider's own app. Set means the\ndashboard only announces the resets and offers no way to spend them."
           }
         }
       },

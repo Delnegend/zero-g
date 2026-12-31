@@ -41,6 +41,10 @@ pub(crate) struct ResetCredits {
     /// Why the provider offers none to this account, when it says.
     #[schema(required = true)]
     pub(crate) note: Option<String>,
+    /// Where to spend them when Zero-G cannot, such as the provider's own app. Set means the
+    /// dashboard only announces the resets and offers no way to spend them.
+    #[schema(required = true)]
+    pub(crate) spend_in: Option<String>,
 }
 
 /// Outcome of spending a reset.

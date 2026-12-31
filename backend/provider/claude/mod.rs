@@ -72,12 +72,14 @@ impl super::common::ResetProvider for Backend {
         resets::list(store, provider, credential).await
     }
 
-    async fn redeem_reset(
-        store: &crate::server::settings::SettingsStore,
-        provider: &str,
-        credential: &str,
-        reset: &str,
-    ) -> Result<super::resets::RedeemResult, String> {
-        resets::redeem(store, provider, credential, reset).await
+    fn redeem_reset(
+        _store: &crate::server::settings::SettingsStore,
+        _provider: &str,
+        _credential: &str,
+        _reset: &str,
+    ) -> impl Future<Output = Result<super::resets::RedeemResult, String>> {
+        std::future::ready(Err(
+            "Spend Claude resets in Claude Code itself; Zero-G only lists them".to_owned(),
+        ))
     }
 }

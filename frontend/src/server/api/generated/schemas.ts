@@ -2166,6 +2166,12 @@ export const ResetCredits = zod
       .string()
       .nullable()
       .describe("Why the provider offers none to this account, when it says."),
+    spend_in: zod
+      .string()
+      .nullable()
+      .describe(
+        "Where to spend them when Zero-G cannot, such as the provider's own app. Set means the\ndashboard only announces the resets and offers no way to spend them.",
+      ),
   })
   .describe("The resets an account holds.");
 

@@ -1021,6 +1021,7 @@ test("rejects an untrusted provider authorization URL", async () => {
 function mockResets(options?: {
   note?: string | null;
   credits?: object[];
+  spendIn?: string;
   redeem?: () => Response;
 }) {
   const expiresAt = Math.floor(Date.now() / 1000) + 3 * 86400 + 2 * 3600 + 630;
@@ -1062,6 +1063,7 @@ function mockResets(options?: {
         (credit) => !spent.has((credit as { id: string }).id),
       ),
       note: options?.note ?? null,
+      spend_in: options?.spendIn ?? null,
     });
   }) as typeof fetch;
   return { calls, expiresAt };
@@ -1084,7 +1086,7 @@ function mountResets(kind = "claude") {
 test("limit resets list each reset with its expiry and disable the unusable ones", async () => {
   const { expiresAt } = mockResets();
   const user = userEvent.setup();
-  mountResets();
+  mountResets("codex");
   const resets = await screen.findByRole("group", {
     name: "Resets for Account",
   });
@@ -1104,6 +1106,22 @@ test("limit resets list each reset with its expiry and disable the unusable ones
   await user.hover(expiry);
   assert.ok(
     await screen.findByText(new Date(expiresAt * 1000).toLocaleString()),
+  );
+});
+
+test("Claude resets are only announced: no button to spend them", async () => {
+  const { calls } = mockResets({ spendIn: "Claude Code" });
+  mountResets("claude");
+  const resets = await screen.findByRole("group", {
+    name: "Resets for Account",
+  });
+  assert.ok(within(resets).getByText(/Spend it in Claude Code/));
+  assert.ok(within(resets).getByText("Fable reset"));
+  assert.ok(within(resets).getByText(/Expires in/));
+  assert.equal(screen.queryByRole("button", { name: "Reset now" }), null);
+  assert.equal(
+    calls.some((call) => call.startsWith("POST")),
+    false,
   );
 });
 
@@ -1144,7 +1162,7 @@ test("using a reset asks first, then spends it and drops it from the list", asyn
 test("cancelling the confirmation spends nothing", async () => {
   const { calls } = mockResets();
   const user = userEvent.setup();
-  mountResets();
+  mountResets("codex");
   const resets = await screen.findByRole("group", {
     name: "Resets for Account",
   });
@@ -1169,7 +1187,7 @@ test("a refused reset keeps the confirmation open and says why", async () => {
       }),
   });
   const user = userEvent.setup();
-  mountResets();
+  mountResets("codex");
   const resets = await screen.findByRole("group", {
     name: "Resets for Account",
   });

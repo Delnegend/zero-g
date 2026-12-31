@@ -1,20 +1,18 @@
 //! Claude limit resets.
 //!
 //! Anthropic grants some subscriptions a banked reset that refills usage windows at once (the
-//! `cedar_ember` program). Claude Code reads them from its usage endpoint and spends one through
-//! the organization. Neither call is documented; the shapes below follow what Claude Code and
-//! other open-source clients send and read.
+//! `cedar_ember` program). Claude Code reads them from its usage endpoint. The call is
+//! undocumented; the shape below follows what Claude Code and other open-source clients read.
+//! Zero-G only lists them: spending one is left to Claude Code itself.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{auth, upstream, version};
-use crate::provider::resets::{
-    RedeemResult, ResetCredit, ResetCredits, is_safe_id, plain_reason, unix_now,
-};
+use crate::provider::resets::{ResetCredit, ResetCredits, is_safe_id, plain_reason, unix_now};
 use crate::server::settings::SettingsStore;
 
-/// Reset program Anthropic runs for subscription limit resets.
-const PROGRAM: &str = "cedar_ember";
+/// Where a Claude reset is spent: Zero-G only lists them.
+const SPEND_IN: &str = "Claude Code";
 
 /// Lists the account's resets.
 pub(super) async fn list(
@@ -23,33 +21,15 @@ pub(super) async fn list(
     credential: &str,
 ) -> Result<ResetCredits, String> {
     let credentials = load(store, provider, credential).await?;
-    list_at(
+    let mut resets = list_at(
         &upstream::HTTP_CLIENT,
         upstream::API_ROOT,
         &credentials.access_token,
         unix_now(),
     )
-    .await
-}
-
-/// Spends one reset after confirming it is still usable.
-pub(super) async fn redeem(
-    store: &SettingsStore,
-    provider: &str,
-    credential: &str,
-    reset: &str,
-) -> Result<RedeemResult, String> {
-    let credentials = load(store, provider, credential).await?;
-    let organization = credentials.organization_id.as_deref().unwrap_or_default();
-    redeem_at(
-        &upstream::HTTP_CLIENT,
-        upstream::API_ROOT,
-        &credentials.access_token,
-        organization,
-        reset,
-        unix_now(),
-    )
-    .await
+    .await?;
+    resets.spend_in = Some(SPEND_IN.to_owned());
+    Ok(resets)
 }
 
 /// Load the stored credential, refreshing it when needed.
@@ -63,7 +43,7 @@ async fn load(
         .map_err(|_| "Unable to load Claude credentials".to_string())
 }
 
-/// Headers Claude Code sends; Anthropic offers resets to no other client.
+/// Headers Claude Code sends; Anthropic lists resets for no other client.
 fn with_headers(request: reqwest::RequestBuilder, token: &str) -> reqwest::RequestBuilder {
     request
         .bearer_auth(token)
@@ -119,6 +99,7 @@ fn parse_grants(body: &Value, now: i64) -> ResetCredits {
                 || "Anthropic does not offer resets to this account".to_string(),
                 |reason| format!("Anthropic does not offer resets to this account ({reason})"),
             )),
+            ..ResetCredits::default()
         };
     }
     let credits = block
@@ -130,7 +111,7 @@ fn parse_grants(body: &Value, now: i64) -> ResetCredits {
         .collect();
     ResetCredits {
         credits,
-        note: None,
+        ..ResetCredits::default()
     }
 }
 
@@ -172,154 +153,45 @@ fn parse_grant(grant: &Value, now: i64) -> Option<ResetCredit> {
     })
 }
 
-/// Spend a grant through the organization at `root`.
-async fn redeem_at(
-    client: &reqwest::Client,
-    root: &str,
-    token: &str,
-    organization: &str,
-    reset: &str,
-    now: i64,
-) -> Result<RedeemResult, String> {
-    if !is_safe_id(organization) {
-        return Err(
-            "Anthropic did not report an organization for this account; reconnect Claude to use resets"
-                .to_string(),
-        );
-    }
-    // Look again now: the list on screen may be stale, and a spent reset cannot be put back.
-    let current = list_at(client, root, token, now).await?;
-    let Some(credit) = current.credits.iter().find(|credit| credit.id == reset) else {
-        return Ok(RedeemResult::not_redeemed(
-            "That reset is no longer available.",
-        ));
-    };
-    if !credit.usable {
-        return Ok(RedeemResult::not_redeemed(
-            credit
-                .note
-                .as_deref()
-                .unwrap_or("That reset cannot be used right now."),
-        ));
-    }
-    let response = with_headers(
-        client.post(format!(
-            "{root}/api/organizations/{organization}/reset_rate_limits"
-        )),
-        token,
-    )
-    .timeout(std::time::Duration::from_secs(25))
-    .json(&json!({
-        "program": PROGRAM,
-        "grant_id": reset,
-        "request_id": uuid::Uuid::new_v4().to_string(),
-    }))
-    .send()
-    .await
-    // Never retried: the request may have reached Anthropic before the connection failed.
-    .map_err(|_| {
-        "Claude did not answer; the reset may or may not have been spent. Refresh to check."
-            .to_string()
-    })?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(match status.as_u16() {
-            401 | 403 => "Claude refused the credential; reconnect the account".to_string(),
-            429 => "Claude is limiting reset requests; try again later".to_string(),
-            code => format!("Claude reset request failed (HTTP {code})"),
-        });
-    }
-    let body: Value = response.json().await.map_err(|_| {
-        "Claude sent an unreadable answer; the reset may have been spent. Refresh to check."
-            .to_string()
-    })?;
-    let result = body
-        .get("result")
-        .and_then(Value::as_str)
-        .map(plain_reason)
-        .filter(|result| !result.is_empty())
-        .ok_or_else(|| {
-            "Claude sent an unexpected answer; the reset may have been spent. Refresh to check."
-                .to_string()
-        })?;
-    Ok(match result.as_str() {
-        "reset" => RedeemResult {
-            redeemed: true,
-            message: "Reset applied.".to_string(),
-        },
-        "already_used" => RedeemResult::not_redeemed("That reset was already used."),
-        "not_limited" => RedeemResult::not_redeemed("Nothing to reset yet."),
-        other => RedeemResult::not_redeemed(format!("Anthropic answered: {other}")),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{
-        Json, Router,
-        extract::State,
-        http::{HeaderMap, StatusCode},
-        routing::{get, post},
-    };
-    use std::sync::{Arc, Mutex};
+    use axum::{Json, Router, http::StatusCode, routing::get};
+    use serde_json::json;
 
     const NOW: i64 = 1_790_000_000;
 
-    /// Spend requests the mock Anthropic received: `(path, user agent, body)`.
-    type Spent = Arc<Mutex<Vec<(String, String, Value)>>>;
-
     /// Mock Anthropic with one usable grant, one that clears nothing yet, and spent, expired and paused ones.
-    async fn serve(answer: Value) -> (String, Spent) {
-        let spent: Spent = Arc::default();
-        let app = Router::new()
-            .route(
-                "/api/oauth/usage",
-                get(|| async {
-                    Json(json!({"five_hour": null, "cedar_ember": {
-                        "eligible": true,
-                        "grants": [
-                            {"id": "fable-1", "label": "Fable reset", "resets_left": 2, "resets_total": 3,
-                             "ends_at": "2027-01-15T00:00:00Z", "usable_now": true},
-                            {"id": "weekly-1", "label": "Weekly reset", "resets_left": 1,
-                             "ends_at": "2027-01-20T00:00:00Z", "usable_now": false},
-                            {"id": "spent", "resets_left": 0, "usable_now": true},
-                            {"id": "old", "resets_left": 1, "ends_at": "2020-01-01T00:00:00Z", "usable_now": true},
-                            {"id": "paused", "resets_left": 1, "usable_now": true, "paused": true},
-                            {"id": "bad id!", "resets_left": 1, "usable_now": true}
-                        ],
-                        "next_grant_id": "fable-1"
-                    }}))
-                }),
-            )
-            .route(
-                "/api/organizations/{org}/reset_rate_limits",
-                post(
-                    |State((spent, answer)): State<(Spent, Value)>,
-                     axum::extract::Path(org): axum::extract::Path<String>,
-                     headers: HeaderMap,
-                     Json(body): Json<Value>| async move {
-                        let agent = headers
-                            .get("user-agent")
-                            .and_then(|value| value.to_str().ok())
-                            .unwrap_or_default()
-                            .to_owned();
-                        spent.lock().unwrap().push((org, agent, body));
-                        Json(answer)
-                    },
-                ),
-            )
-            .with_state((spent.clone(), answer));
+    async fn serve() -> String {
+        let app = Router::new().route(
+            "/api/oauth/usage",
+            get(|| async {
+                Json(json!({"five_hour": null, "cedar_ember": {
+                    "eligible": true,
+                    "grants": [
+                        {"id": "fable-1", "label": "Fable reset", "resets_left": 2, "resets_total": 3,
+                         "ends_at": "2027-01-15T00:00:00Z", "usable_now": true},
+                        {"id": "weekly-1", "label": "Weekly reset", "resets_left": 1,
+                         "ends_at": "2027-01-20T00:00:00Z", "usable_now": false},
+                        {"id": "spent", "resets_left": 0, "usable_now": true},
+                        {"id": "old", "resets_left": 1, "ends_at": "2020-01-01T00:00:00Z", "usable_now": true},
+                        {"id": "paused", "resets_left": 1, "usable_now": true, "paused": true},
+                        {"id": "bad id!", "resets_left": 1, "usable_now": true}
+                    ],
+                    "next_grant_id": "fable-1"
+                }}))
+            }),
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let root = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (root, spent)
+        root
     }
 
     /// Only usable, unexpired, well-formed grants with resets left are offered, each with its expiry.
     #[tokio::test]
     async fn lists_grants_with_expiry_and_usability() {
-        let (root, _) = serve(json!({"result": "reset"})).await;
+        let root = serve().await;
         let resets = list_at(&reqwest::Client::new(), &root, "token", NOW)
             .await
             .unwrap();
@@ -366,117 +238,9 @@ mod tests {
         assert!(none.credits.is_empty() && none.note.is_none());
     }
 
-    /// Spending sends the grant, program and organization with Claude Code's identity, and reports success.
+    /// A refusal status from Anthropic becomes a clear error, never an empty list.
     #[tokio::test]
-    async fn redeems_the_chosen_grant() {
-        let (root, spent) =
-            serve(json!({"result": "reset", "cleared": ["seven_day_overage_included"]})).await;
-        let result = redeem_at(
-            &reqwest::Client::new(),
-            &root,
-            "token",
-            "org-1",
-            "fable-1",
-            NOW,
-        )
-        .await
-        .unwrap();
-        assert!(result.redeemed, "{}", result.message);
-        let spent = spent.lock().unwrap().clone();
-        assert_eq!(spent.len(), 1);
-        let (org, agent, body) = &spent[0];
-        assert_eq!(org, "org-1");
-        assert!(agent.starts_with("claude-cli/"), "{agent}");
-        assert_eq!(body["program"], "cedar_ember");
-        assert_eq!(body["grant_id"], "fable-1");
-        assert!(
-            uuid::Uuid::parse_str(body["request_id"].as_str().unwrap()).is_ok(),
-            "{body}"
-        );
-    }
-
-    /// A reset that is stale, unusable or unknown is refused here, without ever calling Anthropic's spend endpoint.
-    #[tokio::test]
-    async fn refuses_to_spend_what_is_not_usable() {
-        let (root, spent) = serve(json!({"result": "reset"})).await;
-        for (reset, expected) in [
-            ("weekly-1", "Nothing to reset yet"),
-            ("paused", "Paused by Anthropic"),
-            ("old", "no longer available"),
-            ("nope", "no longer available"),
-        ] {
-            let result = redeem_at(&reqwest::Client::new(), &root, "token", "org-1", reset, NOW)
-                .await
-                .unwrap();
-            assert!(!result.redeemed);
-            assert!(
-                result.message.contains(expected),
-                "{reset}: {}",
-                result.message
-            );
-        }
-        assert!(spent.lock().unwrap().is_empty());
-    }
-
-    /// Anthropic's other answers are passed on in plain words and never count as spent.
-    #[tokio::test]
-    async fn reports_answers_other_than_reset() {
-        for (answer, expected) in [
-            ("already_used", "already used"),
-            ("not_limited", "Nothing to reset yet"),
-            ("weird<script>", "Anthropic answered: weirdscript"),
-        ] {
-            let (root, _) = serve(json!({"result": answer})).await;
-            let result = redeem_at(
-                &reqwest::Client::new(),
-                &root,
-                "token",
-                "org-1",
-                "fable-1",
-                NOW,
-            )
-            .await
-            .unwrap();
-            assert!(!result.redeemed);
-            assert!(
-                result.message.contains(expected),
-                "{answer}: {}",
-                result.message
-            );
-        }
-        // An answer with no result may have spent the reset, so it is an error to check, not a clean "no".
-        let (root, _) = serve(json!({"unexpected": true})).await;
-        let error = redeem_at(
-            &reqwest::Client::new(),
-            &root,
-            "token",
-            "org-1",
-            "fable-1",
-            NOW,
-        )
-        .await
-        .unwrap_err();
-        assert!(error.contains("may have been spent"), "{error}");
-    }
-
-    /// Without an organization the request is not sent; a refusal status becomes a clear message.
-    #[tokio::test]
-    async fn needs_an_organization_and_explains_refusals() {
-        let (root, spent) = serve(json!({"result": "reset"})).await;
-        for organization in ["", "../x", "a/b"] {
-            let error = redeem_at(
-                &reqwest::Client::new(),
-                &root,
-                "token",
-                organization,
-                "fable-1",
-                NOW,
-            )
-            .await
-            .unwrap_err();
-            assert!(error.contains("reconnect Claude"), "{error}");
-        }
-        assert!(spent.lock().unwrap().is_empty());
+    async fn explains_refusals() {
         let app = Router::new().route(
             "/api/oauth/usage",
             get(|| async { StatusCode::TOO_MANY_REQUESTS }),
