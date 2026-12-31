@@ -168,6 +168,7 @@ impl common::Provider for Backend {
         label: None,
         oauth: true,
         api_key: false,
+        usage_refreshable: true,
         fixed_id: Some("codev"),
         fixed_name: Some("CoDev"),
         keyless: false,

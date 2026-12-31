@@ -241,6 +241,7 @@ impl common::Provider for GoBackend {
         label: None,
         oauth: false,
         api_key: true,
+        usage_refreshable: true,
         fixed_id: Some("commandcode-go"),
         fixed_name: Some("Command Code Go"),
         keyless: false,

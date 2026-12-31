@@ -29,6 +29,7 @@ impl super::common::Provider for Backend {
         label: None,
         oauth: true,
         api_key: false,
+        usage_refreshable: false,
         fixed_id: Some("claude"),
         fixed_name: Some("Claude Code"),
         keyless: false,

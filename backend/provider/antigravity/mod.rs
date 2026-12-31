@@ -16,6 +16,7 @@ impl super::common::Provider for Backend {
         label: None,
         oauth: false,
         api_key: false,
+        usage_refreshable: false,
         fixed_id: Some("agy"),
         fixed_name: Some("Google Antigravity"),
         keyless: false,

@@ -166,7 +166,7 @@ export function CredentialsCard({
                 >
                   <Trash2 />
                 </Button>
-                {provider.kind !== "agy" &&
+                {kind?.usage_refreshable &&
                   USAGE_PROVIDERS.includes(
                     provider.kind as (typeof USAGE_PROVIDERS)[number],
                   ) && (

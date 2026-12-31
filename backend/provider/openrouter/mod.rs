@@ -166,6 +166,7 @@ impl common::Provider for Backend {
         label: None,
         oauth: false,
         api_key: true,
+        usage_refreshable: true,
         fixed_id: Some("openrouter"),
         fixed_name: Some("OpenRouter"),
         keyless: false,

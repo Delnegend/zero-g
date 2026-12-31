@@ -31,6 +31,7 @@ impl super::common::Provider for Backend {
         label: None,
         oauth: true,
         api_key: false,
+        usage_refreshable: true,
         fixed_id: Some("codex"),
         fixed_name: Some("OpenAI Codex"),
         keyless: false,

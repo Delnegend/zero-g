@@ -1889,9 +1889,16 @@ export const ProviderDescriptor = zod
         "Display name for the provider kind, when different from its fixed name.",
       ),
     oauth: zod.boolean().describe("Whether OAuth credentials are supported."),
+    usage_refreshable: zod
+      .boolean()
+      .describe(
+        "Whether asking again can change the usage shown. False when the dashboard only reads\nnumbers Zero-G already holds, so a refresh button would do nothing.",
+      ),
     value: zod.string().describe("Stable provider kind identifier."),
   })
-  .describe("Provider identity and authentication options.");
+  .describe(
+    "Provider identity and authentication options.\n\nThe flags are independent facts about a provider kind, not states of one thing.",
+  );
 
 export type ProviderDescriptor = zod.input<typeof ProviderDescriptor>;
 export type ProviderDescriptorOutput = zod.output<typeof ProviderDescriptor>;
@@ -1922,9 +1929,16 @@ export const ProviderKindsResponse = zod
             oauth: zod
               .boolean()
               .describe("Whether OAuth credentials are supported."),
+            usage_refreshable: zod
+              .boolean()
+              .describe(
+                "Whether asking again can change the usage shown. False when the dashboard only reads\nnumbers Zero-G already holds, so a refresh button would do nothing.",
+              ),
             value: zod.string().describe("Stable provider kind identifier."),
           })
-          .describe("Provider identity and authentication options."),
+          .describe(
+            "Provider identity and authentication options.\n\nThe flags are independent facts about a provider kind, not states of one thing.",
+          ),
       )
       .describe("Available kinds."),
   })

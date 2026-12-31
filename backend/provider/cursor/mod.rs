@@ -36,6 +36,7 @@ impl super::common::Provider for Backend {
         label: None,
         oauth: true,
         api_key: false,
+        usage_refreshable: true,
         fixed_id: Some("cursor"),
         fixed_name: Some("Cursor"),
         keyless: false,

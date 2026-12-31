@@ -4032,12 +4032,13 @@
       },
       "ProviderDescriptor": {
         "type": "object",
-        "description": "Provider identity and authentication options.",
+        "description": "Provider identity and authentication options.\n\nThe flags are independent facts about a provider kind, not states of one thing.",
         "required": [
           "value",
           "label",
           "oauth",
           "api_key",
+          "usage_refreshable",
           "fixed_id",
           "fixed_name"
         ],
@@ -4061,6 +4062,10 @@
           "oauth": {
             "type": "boolean",
             "description": "Whether OAuth credentials are supported."
+          },
+          "usage_refreshable": {
+            "type": "boolean",
+            "description": "Whether asking again can change the usage shown. False when the dashboard only reads\nnumbers Zero-G already holds, so a refresh button would do nothing."
           },
           "value": {
             "type": "string",

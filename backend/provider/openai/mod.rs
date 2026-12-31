@@ -134,6 +134,7 @@ impl super::common::Provider for Backend {
         label: Some("OpenAI-compatible"),
         oauth: false,
         api_key: true,
+        usage_refreshable: true,
         fixed_id: None,
         fixed_name: None,
         keyless: true,

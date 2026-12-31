@@ -84,6 +84,9 @@ pub(crate) trait DashboardProvider {
 }
 
 /// Provider identity and authentication options.
+///
+/// The flags are independent facts about a provider kind, not states of one thing.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, serde::Serialize, utoipa::ToSchema)]
 pub(crate) struct ProviderDescriptor {
     /// Stable provider kind identifier.
@@ -95,6 +98,9 @@ pub(crate) struct ProviderDescriptor {
     pub(crate) oauth: bool,
     /// Whether API key credentials are supported.
     pub(crate) api_key: bool,
+    /// Whether asking again can change the usage shown. False when the dashboard only reads
+    /// numbers Zero-G already holds, so a refresh button would do nothing.
+    pub(crate) usage_refreshable: bool,
     /// Fixed provider instance identifier, when applicable.
     #[schema(required = true)]
     pub(crate) fixed_id: Option<&'static str>,

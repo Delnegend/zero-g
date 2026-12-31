@@ -178,6 +178,7 @@ impl super::common::Provider for Backend {
         label: None,
         oauth: false,
         api_key: true,
+        usage_refreshable: true,
         fixed_id: Some("zen"),
         fixed_name: Some("OpenCode Zen"),
         keyless: true,
