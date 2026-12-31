@@ -111,6 +111,12 @@ or, as Anthropic clients send it, `x-api-key: <virtual_key>`.
 
 ---
 
+## Database Maintenance
+
+Every start of Zero-G prunes expired logs and then vacuums the database, which rewrites `zero-g.db` so the space freed by deleted rows goes back to the disk. This cannot be turned off. Vacuuming holds the database exclusively, so other requests wait until it finishes; a 66 MB database took under a second in testing. If it fails, Zero-G logs a warning and starts anyway.
+
+---
+
 ## Request & Quota Limits
 
 | Limit                              | Value                     | Action on Breach                                                                                                                                                 |

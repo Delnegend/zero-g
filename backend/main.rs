@@ -20,7 +20,7 @@ mod util;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
-use tracing::{Level, error, info};
+use tracing::{Level, error, info, warn};
 use tracing_subscriber::FmtSubscriber;
 
 use crate::database::Database;
@@ -93,8 +93,18 @@ async fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Rewrites the database file to reclaim deleted space and logs the outcome. A failed vacuum
+/// only costs the space it would have returned, so it is a warning, not an error.
+async fn vacuum(database: &Database) {
+    let started = std::time::Instant::now();
+    match database.vacuum().await {
+        Ok(()) => info!("Vacuumed the database in {:.1?}", started.elapsed()),
+        Err(err) => warn!("Could not vacuum the database: {err}"),
+    }
+}
+
 /// Opens settings and the database, applies the configured retention, then
-/// compresses any bodies still stored as plain text.
+/// vacuums the database so the pruned rows give their space back.
 async fn open_stores() -> Result<(SettingsStore, Database), String> {
     let path = std::env::var("ZERO_G_LOG_DB").unwrap_or_else(|_| "zero-g.db".into());
     let key = std::env::var("ZERO_G_ENCRYPTION_KEY")
@@ -102,6 +112,7 @@ async fn open_stores() -> Result<(SettingsStore, Database), String> {
     let database = Database::open(&path).await?;
     let settings = SettingsStore::new(database.clone(), &key).await?;
     prune_expired(&database).await?;
+    vacuum(&database).await;
     Ok((settings, database))
 }
 

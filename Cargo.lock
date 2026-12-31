@@ -5123,6 +5123,7 @@ dependencies = [
  "time",
  "toasty",
  "toasty-cli",
+ "toasty-driver-turso",
  "tokio",
  "tokio-stream",
  "toml",

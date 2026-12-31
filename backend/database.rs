@@ -1,5 +1,7 @@
 use std::{future::Future, sync::Arc, time::Duration};
 
+use toasty_driver_turso::Turso;
+
 /// Schema migrations embedded at compile time.
 static MIGRATIONS: toasty::migration::MigrationSet = toasty::embed_migrations!();
 
@@ -44,6 +46,13 @@ impl Database {
                 return Err(err.to_string());
             }
         }
+        // `VACUUM` is still experimental in Turso and has to be switched on per driver.
+        let driver = if path == ":memory:" {
+            Turso::in_memory()
+        } else {
+            Turso::file(path)
+        }
+        .experimental_vacuum(true);
         let db = toasty::Db::builder()
             .models(toasty::models!(
                 crate::storage::RequestLog,
@@ -55,11 +64,22 @@ impl Database {
                 crate::storage::ProviderCredential,
                 crate::storage::LogFilterOption
             ))
-            .connect(&format!("turso:{path}"))
+            .build(driver)
             .await
             .map_err(|e| e.to_string())?;
         MIGRATIONS.apply(&db).await.map_err(|e| e.to_string())?;
         Ok(Self { db: Arc::new(db) })
+    }
+
+    /// Rewrites the database file to give back the space deleted rows left behind.
+    ///
+    /// Holds the database exclusively while it runs, so other statements wait for it.
+    pub(crate) async fn vacuum(&self) -> Result<(), String> {
+        toasty::sql::statement("VACUUM")
+            .exec(&mut (*self.db).clone())
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 
     /// Retry an operation after a write conflict. Use `transaction_with_retry!`
@@ -238,5 +258,53 @@ mod tests {
                 .unwrap();
             assert_eq!(row.value, "competitor+local");
         }
+    }
+
+    /// Size of the main database file in bytes.
+    fn file_size(path: &std::path::Path) -> u64 {
+        std::fs::metadata(path).unwrap().len()
+    }
+
+    /// Vacuuming keeps every row and shrinks a file that deleted rows left holes in.
+    #[tokio::test]
+    async fn vacuum_keeps_data_and_reclaims_deleted_space() {
+        let directory = TestDirectory::new();
+        let path = directory.0.join("database.db");
+        let database = Database::open(path.to_str().unwrap()).await.unwrap();
+        let mut db = (*database.db).clone();
+        let filler = "x".repeat(8 * 1024);
+        for index in 0..200 {
+            Setting::upsert_by_name(format!("filler-{index}").as_str())
+                .value(filler.as_str())
+                .exec(&mut db)
+                .await
+                .unwrap();
+        }
+        Setting::upsert_by_name("kept")
+            .value("still here")
+            .exec(&mut db)
+            .await
+            .unwrap();
+        for index in 0..200 {
+            Setting::filter_by_name(format!("filler-{index}").as_str())
+                .delete()
+                .exec(&mut db)
+                .await
+                .unwrap();
+        }
+        let before = file_size(&path);
+        database.vacuum().await.unwrap();
+        let after = file_size(&path);
+        assert!(
+            after < before,
+            "{after} bytes after vacuum, {before} before"
+        );
+        let kept = Setting::filter_by_name("kept")
+            .first()
+            .exec(&mut db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.value, "still here");
     }
 }
