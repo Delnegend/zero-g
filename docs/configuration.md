@@ -6,14 +6,15 @@ Configure Zero-G using environment variables or a `.env` file in the working dir
 
 ### Core Settings
 
-| Variable                  | Default          | Required | Purpose                                                                                                                                   |
-| ------------------------- | ---------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `ZERO_G_ENCRYPTION_KEY`   | _None_           | **Yes**  | 32-byte Base64 secret key (`openssl rand -base64 32`) for encrypting stored credentials.                                                  |
-| `ZERO_G_BIND`             | `127.0.0.1:8080` | No       | Listening address and port.                                                                                                               |
-| `ZERO_G_LOG_DB`           | `zero-g.db`      | No       | Path to Turso/SQLite database (container default: `/app/data/zero-g.db`).                                                                 |
-| `ZERO_G_CODEV_PROVIDER`   | _None_           | No       | Domain that operates CoDev, e.g. `example.com` (the service is then `https://netmind.example.com`). Required only for the CoDev provider. |
-| `ZERO_G_DASHBOARD_AUTH`   | _None_           | **Yes**  | Authentication mode for dashboard: `basic` or `oidc`.                                                                                     |
-| `ZERO_G_DASHBOARD_ORIGIN` | _None_           | **Yes**  | Public dashboard URL (e.g. `https://zero-g.example.com` or `http://127.0.0.1:8080`). Used for CSRF checks and OAuth callbacks.            |
+| Variable                       | Default          | Required | Purpose                                                                                                                                                                                   |
+| ------------------------------ | ---------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ZERO_G_ENCRYPTION_KEY`        | _None_           | **Yes**  | 32-byte Base64 secret key (`openssl rand -base64 32`) for encrypting stored credentials.                                                                                                  |
+| `ZERO_G_BIND`                  | `127.0.0.1:8080` | No       | Listening address and port.                                                                                                                                                               |
+| `ZERO_G_LOG_DB`                | `zero-g.db`      | No       | Path to Turso/SQLite database (container default: `/app/data/zero-g.db`).                                                                                                                 |
+| `ZERO_G_VACUUM_INTERVAL_HOURS` | `24`             | No       | Whole hours between scheduled database vacuums while the server runs. `0` turns the schedule off; the vacuum at start is not affected. See [Database Maintenance](#database-maintenance). |
+| `ZERO_G_CODEV_PROVIDER`        | _None_           | No       | Domain that operates CoDev, e.g. `example.com` (the service is then `https://netmind.example.com`). Required only for the CoDev provider.                                                 |
+| `ZERO_G_DASHBOARD_AUTH`        | _None_           | **Yes**  | Authentication mode for dashboard: `basic` or `oidc`.                                                                                                                                     |
+| `ZERO_G_DASHBOARD_ORIGIN`      | _None_           | **Yes**  | Public dashboard URL (e.g. `https://zero-g.example.com` or `http://127.0.0.1:8080`). Used for CSRF checks and OAuth callbacks.                                                            |
 
 ### Dashboard Authentication
 
@@ -113,7 +114,7 @@ or, as Anthropic clients send it, `x-api-key: <virtual_key>`.
 
 ## Database Maintenance
 
-Every start of Zero-G prunes expired logs and then vacuums the database, which rewrites `zero-g.db` so the space freed by deleted rows goes back to the disk. This cannot be turned off. Vacuuming holds the database exclusively, so other requests wait until it finishes; a 66 MB database took under a second in testing. If it fails, Zero-G logs a warning and starts anyway.
+Every start of Zero-G prunes expired logs and then vacuums the database, which rewrites `zero-g.db` so the space freed by deleted rows goes back to the disk. This cannot be turned off. While the server keeps running it vacuums again every 24 hours; set `ZERO_G_VACUUM_INTERVAL_HOURS` to another whole number of hours, or to `0` to skip the schedule, for example when the server is restarted regularly anyway. Vacuuming holds the database exclusively, so other requests wait until it finishes; a 66 MB database took under a second in testing. If it fails, Zero-G logs a warning and starts anyway.
 
 ---
 

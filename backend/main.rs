@@ -38,6 +38,9 @@ enum ServerError {
     /// The configured bind address could not be parsed.
     #[error("Invalid bind address: {0}")]
     InvalidBindAddress(#[source] std::net::AddrParseError),
+    /// The vacuum interval could not be parsed.
+    #[error("Invalid ZERO_G_VACUUM_INTERVAL_HOURS: {0}")]
+    InvalidVacuumInterval(String),
     /// The listening socket could not be bound.
     #[error("Failed to bind to {addr}: {source}")]
     Bind {
@@ -91,6 +94,21 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// Hours between scheduled vacuums when `ZERO_G_VACUUM_INTERVAL_HOURS` is not set.
+const DEFAULT_VACUUM_INTERVAL_HOURS: u64 = 24;
+
+/// The scheduled vacuum interval from `ZERO_G_VACUUM_INTERVAL_HOURS`: a whole number of hours,
+/// the default when unset or empty, and `None` (no schedule) for `0`.
+fn parse_vacuum_interval(value: Option<&str>) -> Result<Option<std::time::Duration>, String> {
+    let hours = match value.map(str::trim).filter(|value| !value.is_empty()) {
+        None => DEFAULT_VACUUM_INTERVAL_HOURS,
+        Some(value) => value
+            .parse::<u64>()
+            .map_err(|_| format!("{value:?} is not a whole number of hours (0 turns it off)"))?,
+    };
+    Ok((hours != 0).then(|| std::time::Duration::from_secs(hours.saturating_mul(3600))))
 }
 
 /// Rewrites the database file to reclaim deleted space and logs the outcome. A failed vacuum
@@ -179,6 +197,12 @@ async fn run_server(settings: SettingsStore, database: Database) -> Result<(), S
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "127.0.0.1:8080".into());
     let addr = bind.parse().map_err(ServerError::InvalidBindAddress)?;
+    let vacuum_every = parse_vacuum_interval(
+        std::env::var("ZERO_G_VACUUM_INTERVAL_HOURS")
+            .ok()
+            .as_deref(),
+    )
+    .map_err(ServerError::InvalidVacuumInterval)?;
     let state = init_state(settings, database).await?;
     tokio::spawn(crate::server::model_setting::run_background(state.clone()));
     tokio::spawn(crate::provider::codex::version::run_background());
@@ -194,7 +218,57 @@ async fn run_server(settings: SettingsStore, database: Database) -> Result<(), S
             }
         }
     });
+    if let Some(every) = vacuum_every {
+        let database = state.database.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(every);
+            // A slow vacuum must not be followed by a burst of catch-up runs.
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            // The first tick is immediate and the start already vacuumed.
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                vacuum(&database).await;
+            }
+        });
+    }
     log_endpoints(addr);
     let app = create_router(state);
     bind_and_serve(addr, app).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::parse_vacuum_interval;
+
+    /// Unset or empty means daily, `0` turns the schedule off, anything else is whole hours.
+    #[test]
+    fn vacuum_interval_defaults_to_daily_and_zero_turns_it_off() {
+        let day = Some(Duration::from_hours(24));
+        assert_eq!(parse_vacuum_interval(None), Ok(day));
+        assert_eq!(parse_vacuum_interval(Some("")), Ok(day));
+        assert_eq!(parse_vacuum_interval(Some("  ")), Ok(day));
+        assert_eq!(parse_vacuum_interval(Some("0")), Ok(None));
+        assert_eq!(
+            parse_vacuum_interval(Some(" 6 ")),
+            Ok(Some(Duration::from_hours(6)))
+        );
+    }
+
+    /// A value that is not a whole number of hours is refused rather than guessed.
+    #[test]
+    fn vacuum_interval_rejects_what_is_not_whole_hours() {
+        for bad in ["daily", "1.5", "-1", "6h"] {
+            let error = parse_vacuum_interval(Some(bad)).unwrap_err();
+            assert!(error.contains(bad), "{error}");
+        }
+    }
+
+    /// An absurd interval saturates instead of overflowing.
+    #[test]
+    fn vacuum_interval_does_not_overflow() {
+        assert!(parse_vacuum_interval(Some("18446744073709551615")).is_ok());
+    }
 }
