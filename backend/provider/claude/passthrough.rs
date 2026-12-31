@@ -215,6 +215,7 @@ async fn reply(
     .await;
     match attempt {
         Ok((response, credential)) => {
+            super::quota::record(&credential.id, response.headers());
             if response.status().is_success()
                 && let Some(identity) = identity
             {

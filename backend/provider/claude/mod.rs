@@ -11,7 +11,7 @@ mod profile;
 pub(crate) use profile::plan;
 /// Anthropic Messages pass-through for Anthropic-format clients.
 pub(crate) mod passthrough;
-/// Subscription quota discovery.
+/// Subscription usage read from chat replies.
 mod quota;
 /// Banked limit resets.
 mod resets;
@@ -54,12 +54,12 @@ impl super::common::DashboardProvider for Backend {
 }
 
 impl super::common::QuotaProvider for Backend {
-    async fn quota(
-        store: &crate::server::settings::SettingsStore,
-        provider: &str,
+    fn quota(
+        _store: &crate::server::settings::SettingsStore,
+        _provider: &str,
         credential: &str,
-    ) -> Result<super::quota::QuotaSnapshot, String> {
-        quota::fetch(store, provider, credential).await
+    ) -> impl Future<Output = Result<super::quota::QuotaSnapshot, String>> {
+        std::future::ready(quota::fetch(credential))
     }
 }
 
